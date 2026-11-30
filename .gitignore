@@ -1,0 +1,18 @@
+# Folder platform dibuat otomatis oleh GitHub Actions (flutter create + ci/patch_platform.py)
+/android/
+/ios/
+/build/
+# kunci APK TIDAK boleh masuk repo publik (disimpan di GitHub Secret SM_KEYSTORE_B64)
+/signing/
+*.jks
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.idea/
+.vscode/
+*.iml
+pubspec.lock
+out/
+Payload/
+*.ipa
