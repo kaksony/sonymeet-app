@@ -32,18 +32,25 @@ Future<String?> fetchServerPointer({http.Client? client}) async {
 }
 
 class ApiError implements Exception {
-  ApiError(this.code, [this.status = 0]);
+  ApiError(this.code, [this.status = 0, this.retry = 0]);
   final String code;
   final int status;
+  final int retry; // detik; diisi server pada 'throttled'
   bool get isNetwork => code == 'network' || code == 'bad_response';
+
+  /// Gangguan sesaat (sinyal putus, server sibuk/5xx) — aman dicoba ulang otomatis.
+  /// Kesalahan isian (password salah, kode dipakai, dll.) BUKAN gangguan sesaat.
+  bool get isTransient => isNetwork || status >= 500 || code == 'rate_limited';
   @override
   String toString() => code;
 }
 
 class SmApi {
-  SmApi(String base) : base = normalizeServer(base);
+  SmApi(String base, {http.Client? client})
+      : base = normalizeServer(base),
+        _c = client ?? http.Client();
   final String base;
-  final http.Client _c = http.Client();
+  final http.Client _c;
 
   // Aksi yang aman diulang sekali bila koneksi terputus mendadak (mis. koneksi menganggur ditutup hosting).
   static const _safeRetry = {'poll', 'state', 'lk', 'config', 'hostauth', 'info'};
@@ -79,7 +86,7 @@ class SmApi {
       throw ApiError('bad_response', r.statusCode);
     }
     if (j['ok'] != true) {
-      throw ApiError((j['error'] ?? 'error').toString(), r.statusCode);
+      throw ApiError((j['error'] ?? 'error').toString(), r.statusCode, (j['retry'] as num?)?.toInt() ?? 0);
     }
     return j;
   }
@@ -168,11 +175,14 @@ String errorText(String code) {
     case 'bad_password':
       return 'Password host salah.';
     case 'throttled':
-      return 'Terlalu banyak percobaan gagal. Coba lagi beberapa menit lagi.';
+      return 'Terlalu banyak salah password. Tunggu beberapa detik lalu coba lagi.';
     case 'default_password':
       return 'Password host bawaan belum diganti di config.php server.';
     case 'code_taken':
       return 'Kode ruang sudah dipakai. Tambahkan tanggal, mis. kelas-a-301126.';
+    case 'code_taken_retry':
+      return 'Sinyal sempat putus saat membuat ruang. Ruang dengan kode ini kemungkinan sudah terbuat — '
+          'kosongkan kode ruang lalu tekan Buat & Mulai lagi.';
     case 'bad_code':
       return 'Kode ruang harus 4–30 karakter: huruf kecil, angka, atau tanda hubung.';
     case 'forbidden':
@@ -184,4 +194,26 @@ String errorText(String code) {
     default:
       return 'Terjadi kesalahan ($code).';
   }
+}
+
+/// Pesan konfirmasi untuk host setelah perintah berhasil dikirim (null = tanpa pesan).
+String? hostCtlDoneText(String cmd, {required bool all}) {
+  switch (cmd) {
+    case 'mute':
+      return all ? 'Semua peserta dibisukan.' : 'Peserta dibisukan.';
+    case 'camoff':
+      return all ? 'Kamera semua peserta dimatikan.' : 'Kamera peserta dimatikan.';
+    case 'notice':
+      return 'Pengumuman terkirim.';
+    default:
+      return null;
+  }
+}
+
+/// Pesan galat untuk ditampilkan; 'throttled' menyebut sisa detik dari server (mis. "Coba lagi dalam 18 detik").
+String apiErrorText(ApiError e) {
+  if (e.code == 'throttled' && e.retry > 0) {
+    return 'Terlalu banyak salah password. Coba lagi dalam ${e.retry} detik.';
+  }
+  return errorText(e.code);
 }
