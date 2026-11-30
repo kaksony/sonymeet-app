@@ -89,6 +89,7 @@ class _MeetingPageState extends State<MeetingPage> {
   Timer? _pollTimer;
   bool _polling = false;
   int _authFails = 0;
+  int _pollFails = 0; // gagal poll berturut-turut (banner baru muncul setelah 2x)
   String? _banner;
   bool _ended = false;
   bool _leaving = false;
@@ -165,6 +166,7 @@ class _MeetingPageState extends State<MeetingPage> {
       final r = await _api.call('poll', {..._auth, 'since': _since, 'pv': _pv});
       if (_ended || !mounted) return;
       _authFails = 0;
+      _pollFails = 0;
       if (r['room'] is Map) _roomInfo = Map<String, dynamic>.from(r['room'] as Map);
       if (r['peers'] is List) {
         _peers = (r['peers'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
@@ -203,7 +205,8 @@ class _MeetingPageState extends State<MeetingPage> {
       if (e.code == 'room_ended') {
         _finish('Rapat selesai', 'Host telah mengakhiri rapat.', callLeave: false);
       } else if (e.isNetwork || e.status >= 500 || e.status == 0 || e.code == 'rate_limited') {
-        if (mounted) setState(() => _banner = 'Server kelas lambat merespons — mencoba lagi…');
+        // Gangguan sesaat tidak perlu ditampilkan: banner baru muncul bila gagal 2x berturut-turut.
+        if (++_pollFails >= 2 && mounted) setState(() => _banner = 'Server kelas lambat merespons — mencoba lagi…');
       } else if (++_authFails >= 3) {
         _finish('Sesi berakhir', errorText(e.code), callLeave: false);
       }
@@ -475,13 +478,19 @@ class _MeetingPageState extends State<MeetingPage> {
       return;
     }
     try {
-      await lp.setScreenShareEnabled(true, captureScreenAudio: false);
+      await lp.setScreenShareEnabled(true, captureScreenAudio: false).timeout(const Duration(seconds: 25));
+      // Pastikan layar benar-benar terkirim (bukan hanya tombol yang menyala).
+      final published = lp.videoTrackPublications.any((p) => p.source == TrackSource.screenShareVideo);
+      if (!published) throw 'layar belum terkirim ke server video';
       _toast('Layar Anda sedang dibagikan. Buka PowerPoint/WPS/PDF lalu presentasikan.');
     } catch (e) {
       _share = false;
+      try {
+        await lp.setScreenShareEnabled(false);
+      } catch (_) {}
       await _stopBackground();
-      _toast('Berbagi layar gagal: $e');
       unawaited(_pushState());
+      _shareFailed('$e');
     }
     if (mounted) setState(() {});
   }
@@ -590,6 +599,23 @@ class _MeetingPageState extends State<MeetingPage> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 4)));
+  }
+
+  void _shareFailed(String detail) {
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Berbagi layar gagal'),
+        content: SingleChildScrollView(
+          child: Text('Layar belum bisa dibagikan.\n\n'
+              'Di HP Xiaomi/Redmi/POCO: buka Pengaturan > Aplikasi > Sony Meet, lalu (1) Hemat baterai: Tanpa batasan, '
+              '(2) Izin lainnya: aktifkan "Tampilkan pop-up saat berjalan di latar belakang", (3) aktifkan Notifikasi. '
+              'Kemudian coba Bagikan lagi.\n\nRincian: $detail'),
+        ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+      ),
+    );
   }
 
   void _notice(String s) {
