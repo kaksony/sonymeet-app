@@ -60,7 +60,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
       await api.call('hostauth', {'password': _pw.text});
       if (mounted) Navigator.of(context).pop(_pw.text);
     } on ApiError catch (e) {
-      if (mounted) setState(() => _err = errorText(e.code));
+      if (mounted) setState(() => _err = apiErrorText(e));
     } finally {
       api.close();
       if (mounted) setState(() => _busy = false);
@@ -272,7 +272,7 @@ class _HostPageState extends State<HostPage> {
     });
     final api = SmApi(widget.server);
     try {
-      final r = await api.call('create', {
+      final r = await createRoomWithRetry(api, {
         'password': widget.password,
         'title': title,
         'mode': _mode,
@@ -298,7 +298,7 @@ class _HostPageState extends State<HostPage> {
       _passcode.clear();
       return room;
     } on ApiError catch (err) {
-      if (mounted) setState(() => _err = errorText(err.code));
+      if (mounted) setState(() => _err = apiErrorText(err));
       return null;
     } finally {
       api.close();
@@ -338,20 +338,18 @@ class _HostPageState extends State<HostPage> {
       _err = null;
       _info = null;
     });
-    final api = SmApi(widget.server);
+    // Password sudah diverifikasi di gerbang Host dan dikirim lagi saat 'join'. Cek 'hostauth' kedua
+    // dihapus: satu permintaan lebih sedikit = satu titik gagal lebih sedikit saat sinyal lemah.
     try {
-      await api.call('hostauth', {'password': widget.password});
       // Kunci host tersimpan di HP ini bila ruang dibuat dari aplikasi ini.
       final saved = _rooms.where((r) => r.code == code).toList();
       final tok = token.isNotEmpty ? token : (saved.isNotEmpty ? saved.first.token : '');
       final pc = passcode.isNotEmpty ? passcode : (saved.isNotEmpty ? saved.first.passcode : '');
       await _rememberName();
       if (!mounted) return;
+      setState(() => _busy = false);
       await _enter(code, tok, pc);
-    } on ApiError catch (err) {
-      if (mounted) setState(() => _err = errorText(err.code));
     } finally {
-      api.close();
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -564,3 +562,29 @@ const _bulanPanjang = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ];
+
+/// Membuat ruang dengan percobaan ulang otomatis (maks. 3x) bila gagal karena gangguan sesaat
+/// (sinyal putus, server sibuk). Kesalahan isian (password salah, kode dipakai) langsung dilaporkan.
+/// Kode kosong = server membuat kode baru tiap percobaan, jadi pengulangan selalu aman.
+/// Kode buatan sendiri yang mendadak "sudah dipakai" pada percobaan ulang berarti percobaan sebelumnya
+/// sebenarnya berhasil tetapi balasannya hilang di jalan — dilaporkan dengan pesan khusus.
+Future<Map<String, dynamic>> createRoomWithRetry(
+  SmApi api,
+  Map<String, dynamic> body, {
+  int attempts = 3,
+  Duration Function(int attempt)? delay,
+}) async {
+  final wait = delay ?? _createRetryDelay;
+  for (var i = 0;; i++) {
+    try {
+      return await api.call('create', body);
+    } on ApiError catch (e) {
+      final custom = (body['code'] ?? '').toString().isNotEmpty;
+      if (e.code == 'code_taken' && i > 0 && custom) throw ApiError('code_taken_retry', e.status);
+      if (!e.isTransient || i >= attempts - 1) rethrow;
+      await Future<void>.delayed(wait(i));
+    }
+  }
+}
+
+Duration _createRetryDelay(int attempt) => Duration(milliseconds: 700 * (attempt + 1));

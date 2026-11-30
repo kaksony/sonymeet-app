@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_background/flutter_background.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' show Helper;
 import 'package:livekit_client/livekit_client.dart';
+import 'package:livekit_client/livekit_client.dart' as lkp show Priority;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -21,13 +22,38 @@ const _blue = Color(0xFF0B5CFF);
 bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 bool get _isIOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
-// Kamera 540p (hemat kuota mahasiswa), layar 1080p 15fps (slide tajam), simulcast + dynacast + adaptive stream.
-// (Bawaan LiveKit sudah: peredam bising + echo cancellation aktif, simulcast aktif, layar 1080p 15fps.)
-final _roomOptions = RoomOptions(
+// KAMERA: 4:3 (720x540), bukan 16:9. Sensor kamera depan HP berbentuk 4:3; meminta 16:9 membuat gambar
+// DIPOTONG kiri-kanan saat HP tegak sehingga wajah tampak "kebesaran". 4:3 memakai sudut pandang penuh
+// sensor (paling lebar), jadi proporsi badan di depan kamera pas seperti Zoom. Kuota tetap hemat (±600 kbps).
+// SUARA: peredam bising + echo cancellation + AGC + high-pass filter (dengung kipas/AC) + voice isolation.
+// Opus 48 kbps, DTX dimatikan (awal kata tidak terpotong), RED aktif (paket hilang di data seluler ditambal),
+// dan audio diberi prioritas bandwidth tertinggi — bila sinyal turun, video yang dikorbankan, bukan suara.
+// Layar 1080p 15fps (slide tajam), simulcast + dynacast + adaptive stream (hemat beban saat 30–50 peserta).
+const _roomOptions = RoomOptions(
   adaptiveStream: true,
   dynacast: true,
-  defaultCameraCaptureOptions: CameraCaptureOptions(params: VideoParametersPresets.h540_169),
+  defaultCameraCaptureOptions: CameraCaptureOptions(params: VideoParametersPresets.h540_43),
+  defaultVideoPublishOptions: VideoPublishOptions(simulcast: true),
+  defaultAudioCaptureOptions: AudioCaptureOptions(
+    noiseSuppression: true,
+    echoCancellation: true,
+    autoGainControl: true,
+    highPassFilter: true,
+    voiceIsolation: true,
+    typingNoiseDetection: true,
+  ),
+  defaultAudioPublishOptions: AudioPublishOptions(
+    dtx: false,
+    red: true,
+    encoding: AudioEncoding(
+      maxBitrate: 48000,
+      bitratePriority: lkp.Priority.high,
+      networkPriority: lkp.Priority.high,
+    ),
+  ),
 );
+
+final _rnd = math.Random();
 
 class ChatMsg {
   ChatMsg(this.name, this.text, {this.mine = false, this.priv = false});
@@ -112,6 +138,7 @@ class _MeetingPageState extends State<MeetingPage> {
     _ended = true;
     _leaving = true;
     _pollTimer?.cancel();
+    _uiTimer?.cancel();
     _disposeRoom();
     _stopBackground();
     WakelockPlus.disable();
@@ -143,16 +170,18 @@ class _MeetingPageState extends State<MeetingPage> {
       if (_status == 'in') await _connectLk();
       _schedulePoll(immediate: true);
     } on ApiError catch (e) {
-      _finish('Tidak bisa bergabung', errorText(e.code), callLeave: false);
+      _finish('Tidak bisa bergabung', apiErrorText(e), callLeave: false);
     }
   }
 
   void _schedulePoll({bool immediate = false}) {
     _pollTimer?.cancel();
     if (_ended) return;
-    // Saat di dalam rapat, perintah penting datang lewat LiveKit, jadi polling cukup tiap 5 detik
-    // (versi web 1,5–3,5 detik). Ini mengurangi beban server hosting saat 30–50 mahasiswa masuk.
-    final ms = immediate ? 50 : (_status == 'waiting' ? 3000 : 5000);
+    // Saat di dalam rapat, perintah penting (bisukan, kamera off, chat) datang seketika lewat LiveKit,
+    // jadi polling cukup jarang: peserta ±6–7,5 dtk, host ±3–4,5 dtk (agar ruang tunggu cepat terlihat).
+    // Jeda acak membuat 30–50 HP yang masuk bersamaan tidak menembak server pada detik yang sama.
+    final base = _status == 'waiting' ? 3000 : (_amHost ? 3000 : 6000);
+    final ms = immediate ? 50 : base + _rnd.nextInt(1500);
     _pollTimer = Timer(Duration(milliseconds: ms), () async {
       await _poll();
       _schedulePoll();
@@ -208,7 +237,7 @@ class _MeetingPageState extends State<MeetingPage> {
         // Gangguan sesaat tidak perlu ditampilkan: banner baru muncul bila gagal 2x berturut-turut.
         if (++_pollFails >= 2 && mounted) setState(() => _banner = 'Server kelas lambat merespons — mencoba lagi…');
       } else if (++_authFails >= 3) {
-        _finish('Sesi berakhir', errorText(e.code), callLeave: false);
+        _finish('Sesi berakhir', apiErrorText(e), callLeave: false);
       }
     } finally {
       _polling = false;
@@ -225,7 +254,7 @@ class _MeetingPageState extends State<MeetingPage> {
       });
     } on ApiError catch (e) {
       if (e.code == 'share_not_allowed' && _share) {
-        _toast(errorText(e.code));
+        _toast(apiErrorText(e));
         await _setShare(false);
       }
     }
@@ -298,7 +327,7 @@ class _MeetingPageState extends State<MeetingPage> {
       if (mounted) setState(() => _banner = null);
       unawaited(_pushState());
     } on ApiError catch (e) {
-      if (mounted) setState(() => _banner = errorText(e.code));
+      if (mounted) setState(() => _banner = apiErrorText(e));
       _retryConnect();
     } catch (e) {
       if (mounted) setState(() => _banner = 'Gagal tersambung ke server video — mencoba lagi…');
@@ -378,8 +407,15 @@ class _MeetingPageState extends State<MeetingPage> {
       ..on<ActiveSpeakersChangedEvent>((_) => _onRoomChanged());
   }
 
+  // Saat 30–50 peserta masuk/berbicara, LiveKit mengirim puluhan event per detik. Menggambar ulang layar
+  // setiap event membuat HP kelas menengah tersendat. Event digabung: layar digambar ulang maks. 4x per detik.
+  Timer? _uiTimer;
   void _onRoomChanged() {
-    if (mounted) setState(() {});
+    if (!mounted || _ended || _uiTimer != null) return;
+    _uiTimer = Timer(const Duration(milliseconds: 250), () {
+      _uiTimer = null;
+      if (mounted && !_ended) setState(() {});
+    });
   }
 
   Future<void> _disposeRoom() async {
@@ -473,7 +509,7 @@ class _MeetingPageState extends State<MeetingPage> {
     } on ApiError catch (e) {
       _share = false;
       await _stopBackground();
-      _toast(errorText(e.code));
+      _toast(apiErrorText(e));
       if (mounted) setState(() {});
       return;
     }
@@ -542,7 +578,7 @@ class _MeetingPageState extends State<MeetingPage> {
       if (id != null) _seenMsg.add(id);
       _chat.value = [..._chat.value, ChatMsg(widget.name, t, mine: true)];
     } on ApiError catch (e) {
-      _toast(errorText(e.code));
+      _toast(apiErrorText(e));
     }
   }
 
@@ -659,21 +695,28 @@ class _MeetingPageState extends State<MeetingPage> {
     }
   }
 
-  Future<void> _hostAct(String action, [Map<String, dynamic> extra = const {}]) async {
+  Future<void> _hostAct(String action, [Map<String, dynamic> extra = const {}, String? okText]) async {
     try {
       await _api.call(action, {..._auth, ...extra});
+      if (okText != null) _toast(okText);
       _pv = -1; // minta daftar peserta terbaru
       _schedulePoll(immediate: true);
     } on ApiError catch (e) {
-      _toast(errorText(e.code));
+      _toast(apiErrorText(e));
     }
   }
 
-  Future<void> _hostCtl(String cmd, {String? to, String? text}) => _hostAct('send', {
-        'type': 'ctl',
-        if (to != null) 'to': to,
-        'body': {'cmd': cmd, if (text != null) 'text': text},
-      });
+  /// Perintah host. 'mute' & 'camoff' dieksekusi SERVER LiveKit (lk-bridge.php) seketika,
+  /// tidak bergantung pada HP peserta — peserta web maupun aplikasi ikut terbisukan.
+  Future<void> _hostCtl(String cmd, {String? to, String? text}) => _hostAct(
+        'send',
+        {
+          'type': 'ctl',
+          if (to != null) 'to': to,
+          'body': {'cmd': cmd, if (text != null) 'text': text},
+        },
+        hostCtlDoneText(cmd, all: to == null),
+      );
 
   Future<void> _openHostMenu() async {
     final waiting = _waitingPeers.length;
@@ -764,7 +807,7 @@ class _MeetingPageState extends State<MeetingPage> {
     try {
       await _api.call('end', _auth);
     } on ApiError catch (e) {
-      _toast(errorText(e.code));
+      _toast(apiErrorText(e));
       return;
     }
     await _cleanup(callLeave: false);
