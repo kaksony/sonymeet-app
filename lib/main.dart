@@ -112,8 +112,11 @@ class _JoinPageState extends State<JoinPage> {
   }
 
   Future<void> _openHost() async {
+    // Gerbang: wajib password host dulu, supaya mahasiswa tidak bisa membuat rapat.
+    final pw = await askHostPassword(context, _server);
+    if (pw == null || !mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => HostPage(server: _server, defaultName: _name.text.trim()),
+      builder: (_) => HostPage(server: _server, password: pw, defaultName: _name.text.trim()),
     ));
   }
 
