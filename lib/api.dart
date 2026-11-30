@@ -108,6 +108,19 @@ bool sameWibDay(int aMs, int bMs) {
   return (aMs + off) ~/ day == (bMs + off) ~/ day;
 }
 
+const _kBulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const _kHari = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+
+/// Tanggal & jam jadwal (waktu perangkat), mis. "Sel, 1 Des 2026 · 09.00".
+String formatSchedule(int ms) {
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  String p(int n) => n.toString().padLeft(2, '0');
+  return '${_kHari[d.weekday - 1]}, ${d.day} ${_kBulan[d.month - 1]} ${d.year} · ${p(d.hour)}.${p(d.minute)}';
+}
+
+/// Jadwal dihapus otomatis 24 jam setelah waktu mulai yang dijadwalkan.
+bool scheduleExpired(int schedMs, int nowMs) => schedMs > 0 && nowMs >= schedMs + 24 * 3600 * 1000;
+
 /// Pesan galat dalam Bahasa Indonesia untuk kode galat api.php.
 String errorText(String code) {
   switch (code) {
@@ -135,6 +148,8 @@ String errorText(String code) {
       return 'Host belum mengizinkan peserta berbagi layar.';
     case 'rate_limited':
       return 'Terlalu cepat mengirim pesan. Tunggu sebentar.';
+    case 'past_time':
+      return 'Pilih tanggal dan jam yang belum lewat.';
     case 'bad_password':
       return 'Password host salah.';
     case 'throttled':
