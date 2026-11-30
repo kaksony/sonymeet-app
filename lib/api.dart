@@ -45,7 +45,22 @@ class SmApi {
   final String base;
   final http.Client _c = http.Client();
 
+  // Aksi yang aman diulang sekali bila koneksi terputus mendadak (mis. koneksi menganggur ditutup hosting).
+  static const _safeRetry = {'poll', 'state', 'lk', 'config', 'hostauth', 'info'};
+
   Future<Map<String, dynamic>> call(String action, [Map<String, dynamic> body = const {}]) async {
+    try {
+      return await _once(action, body);
+    } on ApiError catch (e) {
+      if (_safeRetry.contains(action) && (e.code == 'network' || e.code == 'bad_response')) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        return _once(action, body);
+      }
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _once(String action, Map<String, dynamic> body) async {
     http.Response r;
     try {
       r = await _c
