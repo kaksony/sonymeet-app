@@ -38,11 +38,23 @@ class ChatMsg {
 }
 
 class MeetingPage extends StatefulWidget {
-  const MeetingPage({super.key, required this.server, required this.code, required this.name, this.passcode = ''});
+  const MeetingPage({
+    super.key,
+    required this.server,
+    required this.code,
+    required this.name,
+    this.passcode = '',
+    this.isHost = false,
+    this.hostToken = '',
+    this.hostPassword = '',
+  });
   final String server;
   final String code;
   final String name;
   final String passcode;
+  final bool isHost; // masuk lewat menu Host
+  final String hostToken;
+  final String hostPassword;
   @override
   State<MeetingPage> createState() => _MeetingPageState();
 }
@@ -110,7 +122,13 @@ class _MeetingPageState extends State<MeetingPage> {
   // ---------------------------------------------------------------- alur api.php
   Future<void> _join() async {
     try {
-      final r = await _api.call('join', {'room': widget.code, 'name': widget.name, 'passcode': widget.passcode});
+      final r = await _api.call('join', {
+        'room': widget.code,
+        'name': widget.name,
+        'passcode': widget.passcode,
+        if (widget.isHost) 'hostToken': widget.hostToken,
+        if (widget.isHost) 'password': widget.hostPassword,
+      });
       _pid = r['pid'].toString();
       _token = r['token'].toString();
       _roomCode = (r['room'] is Map && (r['room'] as Map)['code'] != null)
@@ -151,6 +169,7 @@ class _MeetingPageState extends State<MeetingPage> {
       if (r['peers'] is List) {
         _peers = (r['peers'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         _pv = (r['ver'] as num?)?.toInt() ?? _pv;
+        _checkHostRole();
       }
       if (r['msgs'] is List) {
         for (final m in (r['msgs'] as List).whereType<Map>()) {
@@ -519,6 +538,7 @@ class _MeetingPageState extends State<MeetingPage> {
   }
 
   Future<void> _leave() async {
+    if (_amHost) return _leaveAsHost();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -581,6 +601,198 @@ class _MeetingPageState extends State<MeetingPage> {
         content: Text(s),
         actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
       ),
+    );
+  }
+
+  // ---------------------------------------------------------------- kontrol host
+  bool _hostWarned = false;
+
+  Map<String, dynamic>? get _me {
+    for (final p in _peers) {
+      if (p['id'].toString() == _pid) return p;
+    }
+    return null;
+  }
+
+  /// Host bila server menandai sesi ini sebagai host (bendera 'host' = 1).
+  bool get _amHost {
+    final me = _me;
+    if (me == null) return widget.isHost;
+    return (me['host'] ?? 0).toString() == '1';
+  }
+
+  List<Map<String, dynamic>> get _waitingPeers =>
+      _peers.where((p) => (p['status'] ?? '').toString() == 'waiting').toList();
+
+  void _checkHostRole() {
+    if (!widget.isHost || _hostWarned || _me == null) return;
+    _hostWarned = true;
+    if (!_amHost) {
+      _notice('Anda masuk sebagai peserta biasa, bukan host. Ruang ini dibuat dari perangkat lain, '
+          'sehingga kunci host-nya tidak tersimpan di HP ini. Buat ruang baru dari menu Host di aplikasi.');
+    }
+  }
+
+  Future<void> _hostAct(String action, [Map<String, dynamic> extra = const {}]) async {
+    try {
+      await _api.call(action, {..._auth, ...extra});
+      _pv = -1; // minta daftar peserta terbaru
+      _schedulePoll(immediate: true);
+    } on ApiError catch (e) {
+      _toast(errorText(e.code));
+    }
+  }
+
+  Future<void> _hostCtl(String cmd, {String? to, String? text}) => _hostAct('send', {
+        'type': 'ctl',
+        if (to != null) 'to': to,
+        'body': {'cmd': cmd, if (text != null) 'text': text},
+      });
+
+  Future<void> _openHostMenu() async {
+    final waiting = _waitingPeers.length;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        void run(Future<void> Function() f) {
+          Navigator.pop(ctx);
+          unawaited(f());
+        }
+
+        return SafeArea(
+          child: ListView(shrinkWrap: true, children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text('Menu Host · ID ${widget.code}',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.how_to_reg),
+              title: Text('Izinkan semua yang menunggu ($waiting)'),
+              enabled: waiting > 0,
+              onTap: () => run(() => _hostAct('admit', {'target': 'all'})),
+            ),
+            ListTile(
+              leading: const Icon(Icons.mic_off),
+              title: const Text('Bisukan semua peserta'),
+              onTap: () => run(() => _hostCtl('mute')),
+            ),
+            ListTile(
+              leading: const Icon(Icons.videocam_off),
+              title: const Text('Matikan kamera semua peserta'),
+              onTap: () => run(() => _hostCtl('camoff')),
+            ),
+            ListTile(
+              leading: const Icon(Icons.campaign),
+              title: const Text('Kirim pengumuman'),
+              onTap: () => run(_sendNotice),
+            ),
+            ListTile(
+              leading: const Icon(Icons.stop_circle, color: Colors.red),
+              title: const Text('Akhiri rapat untuk semua', style: TextStyle(color: Colors.red)),
+              onTap: () => run(() => _endForAll(confirm: true)),
+            ),
+          ]),
+        );
+      },
+    );
+  }
+
+  Future<void> _sendNotice() async {
+    final c = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Pengumuman ke semua peserta'),
+        content: TextField(controller: c, maxLines: 3, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Kirim')),
+        ],
+      ),
+    );
+    c.dispose();
+    final t = (text ?? '').trim();
+    if (t.isEmpty) return;
+    await _hostCtl('notice', text: t);
+  }
+
+  Future<void> _endForAll({required bool confirm}) async {
+    if (confirm) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Akhiri rapat untuk semua?'),
+          content: const Text('Semua peserta akan dikeluarkan dari ruang ini.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Akhiri')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    try {
+      await _api.call('end', _auth);
+    } on ApiError catch (e) {
+      _toast(errorText(e.code));
+      return;
+    }
+    await _cleanup(callLeave: false);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _leaveAsHost() async {
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Keluar dari rapat?'),
+        content: const Text('Pilih "Akhiri untuk semua" bila kelas sudah selesai.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'leave'), child: const Text('Keluar saja')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, 'end'),
+              child: const Text('Akhiri untuk semua')),
+        ],
+      ),
+    );
+    if (v == 'end') {
+      await _endForAll(confirm: false);
+    } else if (v == 'leave') {
+      await _cleanup(callLeave: true);
+      if (mounted) Navigator.of(context).pop();
+    }
+  }
+
+  Widget _peerMenu(Map<String, dynamic> p) {
+    final id = p['id'].toString();
+    final waiting = (p['status'] ?? '').toString() == 'waiting';
+    return PopupMenuButton<String>(
+      icon: const Icon(Icons.more_vert, size: 20),
+      onSelected: (v) {
+        Navigator.of(context).pop(); // tutup daftar peserta
+        switch (v) {
+          case 'admit':
+            unawaited(_hostAct('admit', {'target': id}));
+          case 'remove':
+            unawaited(_hostAct('remove', {'target': id}));
+          case 'mute':
+            unawaited(_hostCtl('mute', to: id));
+          case 'camoff':
+            unawaited(_hostCtl('camoff', to: id));
+        }
+      },
+      itemBuilder: (_) => [
+        if (waiting) const PopupMenuItem(value: 'admit', child: Text('Izinkan masuk')),
+        if (!waiting) const PopupMenuItem(value: 'mute', child: Text('Bisukan')),
+        if (!waiting) const PopupMenuItem(value: 'camoff', child: Text('Matikan kamera')),
+        PopupMenuItem(value: 'remove', child: Text(waiting ? 'Tolak' : 'Keluarkan')),
+      ],
     );
   }
 
@@ -721,7 +933,7 @@ class _MeetingPageState extends State<MeetingPage> {
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Icon(_share ? Icons.screen_share : Icons.videocam_off, color: Colors.white38, size: 56),
                   const SizedBox(height: 10),
-                  Text(_share ? 'Anda sedang membagikan layar' : 'Menunggu video host…',
+                  Text(_share ? 'Anda sedang membagikan layar' : (_amHost ? 'Anda host — nyalakan kamera atau bagikan layar' : 'Menunggu video host…'),
                       style: const TextStyle(color: Colors.white54)),
                 ]),
               ),
@@ -807,7 +1019,8 @@ class _MeetingPageState extends State<MeetingPage> {
         btn(Icons.back_hand, _hand ? 'Turunkan' : 'Tangan', _toggleHand,
             color: _hand ? Colors.amber : Colors.white),
         btn(Icons.chat_bubble, 'Chat', _openChat, badge: _unread),
-        btn(Icons.people, 'Peserta', _openPeople),
+        btn(Icons.people, 'Peserta', _openPeople, badge: _amHost ? _waitingPeers.length : 0),
+        if (_amHost) btn(Icons.admin_panel_settings, 'Host', _openHostMenu, color: Colors.amber),
         btn(Icons.call_end, 'Keluar', _leave, color: Colors.redAccent),
       ]),
     );
@@ -901,6 +1114,7 @@ class _MeetingPageState extends State<MeetingPage> {
                 Icon(_peerFlag(p, 'audio') ? Icons.mic : Icons.mic_off, size: 18),
                 Icon(_peerFlag(p, 'video') ? Icons.videocam : Icons.videocam_off, size: 18),
                 if (_peerFlag(p, 'share')) const Icon(Icons.screen_share, size: 18, color: Colors.green),
+                if (_amHost && p['id'].toString() != _pid) _peerMenu(p),
               ]),
             ),
         ]);
