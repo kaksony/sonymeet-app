@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'host_page.dart';
 import 'meeting_page.dart';
 
 const kBlue = Color(0xFF0B5CFF);
@@ -110,6 +111,12 @@ class _JoinPageState extends State<JoinPage> {
     }
   }
 
+  Future<void> _openHost() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => HostPage(server: _server, defaultName: _name.text.trim()),
+    ));
+  }
+
   Future<void> _editServer() async {
     final c = TextEditingController(text: _server);
     final v = await showDialog<String>(
@@ -197,6 +204,16 @@ class _JoinPageState extends State<JoinPage> {
                             width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                         : const Icon(Icons.login),
                     label: const Text('Gabung', style: TextStyle(fontSize: 17)),
+                  ),
+                  const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _openHost,
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: kBlue,
+                        side: const BorderSide(color: kBlue),
+                        minimumSize: const Size.fromHeight(48)),
+                    icon: const Icon(Icons.admin_panel_settings_outlined),
+                    label: const Text('Host', style: TextStyle(fontSize: 16)),
                   ),
                   const SizedBox(height: 16),
                   const Text('Mikrofon & kamera mati saat masuk. Nyalakan sendiri bila diminta dosen.',
