@@ -97,6 +97,17 @@ String extractCode(String input) {
   return t;
 }
 
+/// Kode ruang buatan sendiri: 4–30 karakter huruf kecil, angka, atau tanda hubung (aturan api.php).
+bool validRoomCode(String c) => RegExp(r'^[a-z0-9-]{4,30}$').hasMatch(c);
+
+/// Apakah dua waktu (milidetik) jatuh di tanggal yang sama menurut WIB (UTC+7).
+/// Ruang Sony Meet berlaku sampai pukul 00.00 WIB.
+bool sameWibDay(int aMs, int bMs) {
+  const off = 7 * 3600 * 1000;
+  const day = 24 * 3600 * 1000;
+  return (aMs + off) ~/ day == (bMs + off) ~/ day;
+}
+
 /// Pesan galat dalam Bahasa Indonesia untuk kode galat api.php.
 String errorText(String code) {
   switch (code) {
@@ -124,6 +135,20 @@ String errorText(String code) {
       return 'Host belum mengizinkan peserta berbagi layar.';
     case 'rate_limited':
       return 'Terlalu cepat mengirim pesan. Tunggu sebentar.';
+    case 'bad_password':
+      return 'Password host salah.';
+    case 'throttled':
+      return 'Terlalu banyak percobaan gagal. Coba lagi beberapa menit lagi.';
+    case 'default_password':
+      return 'Password host bawaan belum diganti di config.php server.';
+    case 'code_taken':
+      return 'Kode ruang sudah dipakai. Tambahkan tanggal, mis. kelas-a-301126.';
+    case 'bad_code':
+      return 'Kode ruang harus 4–30 karakter: huruf kecil, angka, atau tanda hubung.';
+    case 'forbidden':
+      return 'Tindakan ini hanya untuk host.';
+    case 'auth':
+      return 'Sesi tidak valid. Silakan masuk lagi.';
     case 'lk_not_configured':
       return 'Server video belum dikonfigurasi.';
     default:
