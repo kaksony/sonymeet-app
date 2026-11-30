@@ -10,6 +10,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MARK = "SONYMEET-PATCHED"
+# compileSdk minimal: plugin permission_handler_android terbaru mensyaratkan Android SDK 37.
+# Hanya memengaruhi kompilasi; HP yang bisa memasang tetap ditentukan minSdk (24 = Android 7.0).
+COMPILE_SDK = 37
 
 
 def fail(msg: str) -> None:
@@ -75,6 +78,18 @@ def patch_gradle() -> None:
         print("gradle: sudah")
         return
     is_kts = f.suffix == ".kts"
+    # compileSdk -> minimal COMPILE_SDK (lihat catatan di atas)
+    s, n = re.subn(r"compileSdk\s*=\s*flutter\.compileSdkVersion", f"compileSdk = {COMPILE_SDK}", s)
+    if n == 0:
+        s, n = re.subn(
+            r"compileSdkVersion\s+flutter\.compileSdkVersion", f"compileSdkVersion {COMPILE_SDK}", s
+        )
+    if n == 0:
+        m = re.search(r"(compileSdk(?:Version)?\s*=?\s*)(\d+)", s)
+        if not m:
+            fail("baris compileSdk tidak ditemukan")
+        if int(m.group(2)) < COMPILE_SDK:
+            s = s[: m.start(2)] + str(COMPILE_SDK) + s[m.end(2):]
     # minSdk 24 (Android 7.0) — syarat WebRTC/LiveKit & layanan berbagi layar
     s, n = re.subn(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", s)
     if n == 0:
