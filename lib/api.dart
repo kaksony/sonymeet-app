@@ -1,0 +1,132 @@
+// Klien API Sony Meet — memakai api.php yang SAMA dengan versi web (tidak ada server baru).
+// Kontrak: POST api.php?a=<aksi>, body JSON, balasan {ok:true,...} atau {ok:false,error:'kode'}.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+const String kDefaultServer = 'https://dosenmarsono.estate/sonymeet/';
+
+/// "Papan penunjuk" di hosting: berisi alamat server Sony Meet yang aktif (VPS).
+/// Saat pindah VPS cukup ubah file ini — aplikasi di HP mahasiswa ikut otomatis, tanpa instal ulang.
+const String kServerPointer = 'https://dosenmarsono.estate/sonymeet/app/server.json';
+
+/// Baca alamat server dari papan penunjuk. Mengembalikan null bila gagal (pakai alamat terakhir).
+Future<String?> fetchServerPointer({http.Client? client}) async {
+  final c = client ?? http.Client();
+  try {
+    final r = await c
+        .get(Uri.parse('$kServerPointer?t=${DateTime.now().millisecondsSinceEpoch}'))
+        .timeout(const Duration(seconds: 6));
+    if (r.statusCode != 200) return null;
+    final d = jsonDecode(utf8.decode(r.bodyBytes));
+    if (d is Map && d['server'] is String && (d['server'] as String).startsWith('http')) {
+      return normalizeServer(d['server'] as String);
+    }
+    return null;
+  } catch (_) {
+    return null;
+  } finally {
+    if (client == null) c.close();
+  }
+}
+
+class ApiError implements Exception {
+  ApiError(this.code, [this.status = 0]);
+  final String code;
+  final int status;
+  bool get isNetwork => code == 'network' || code == 'bad_response';
+  @override
+  String toString() => code;
+}
+
+class SmApi {
+  SmApi(String base) : base = normalizeServer(base);
+  final String base;
+  final http.Client _c = http.Client();
+
+  Future<Map<String, dynamic>> call(String action, [Map<String, dynamic> body = const {}]) async {
+    http.Response r;
+    try {
+      r = await _c
+          .post(Uri.parse('${base}api.php?a=$action'),
+              headers: const {'Content-Type': 'application/json'}, body: jsonEncode(body))
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      throw ApiError('network');
+    }
+    Map<String, dynamic> j;
+    try {
+      final d = jsonDecode(utf8.decode(r.bodyBytes));
+      if (d is! Map) throw const FormatException();
+      j = Map<String, dynamic>.from(d);
+    } catch (_) {
+      throw ApiError('bad_response', r.statusCode);
+    }
+    if (j['ok'] != true) {
+      throw ApiError((j['error'] ?? 'error').toString(), r.statusCode);
+    }
+    return j;
+  }
+
+  void close() => _c.close();
+}
+
+/// Pastikan alamat server berakhiran '/' dan memakai https.
+String normalizeServer(String s) {
+  var t = s.trim();
+  if (t.isEmpty) t = kDefaultServer;
+  if (!t.startsWith('http://') && !t.startsWith('https://')) t = 'https://$t';
+  if (!t.endsWith('/')) t = '$t/';
+  return t;
+}
+
+/// Ambil kode rapat dari tautan undangan (…/sonymeet/?m=KODE) atau dari kode yang diketik.
+String extractCode(String input) {
+  final t = input.trim();
+  if (t.isEmpty) return '';
+  if (t.contains('://') || t.contains('?')) {
+    final uri = Uri.tryParse(t.contains('://') ? t : 'https://x/$t');
+    if (uri != null) {
+      for (final k in const ['m', 'room', 'r', 'code']) {
+        final v = uri.queryParameters[k];
+        if (v != null && v.trim().isNotEmpty) return v.trim();
+      }
+    }
+  }
+  return t;
+}
+
+/// Pesan galat dalam Bahasa Indonesia untuk kode galat api.php.
+String errorText(String code) {
+  switch (code) {
+    case 'network':
+      return 'Tidak tersambung ke server. Periksa koneksi internet Anda.';
+    case 'bad_response':
+      return 'Server sedang sibuk. Coba lagi sebentar.';
+    case 'room_not_found':
+      return 'Kode rapat tidak ditemukan. Periksa kembali kodenya.';
+    case 'room_ended':
+      return 'Rapat ini sudah berakhir.';
+    case 'wrong_passcode':
+      return 'Kode sandi rapat salah.';
+    case 'locked':
+      return 'Rapat sedang dikunci oleh host.';
+    case 'host_absent':
+      return 'Host belum memulai rapat. Coba lagi setelah host masuk.';
+    case 'full':
+      return 'Ruang rapat sudah penuh.';
+    case 'name_required':
+      return 'Nama wajib diisi.';
+    case 'chat_disabled':
+      return 'Host menonaktifkan chat.';
+    case 'share_not_allowed':
+      return 'Host belum mengizinkan peserta berbagi layar.';
+    case 'rate_limited':
+      return 'Terlalu cepat mengirim pesan. Tunggu sebentar.';
+    case 'lk_not_configured':
+      return 'Server video belum dikonfigurasi.';
+    default:
+      return 'Terjadi kesalahan ($code).';
+  }
+}

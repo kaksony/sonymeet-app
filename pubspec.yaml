@@ -1,0 +1,38 @@
+name: sonymeet
+description: "Sony Meet — aplikasi kelas live Kak Sony (ITB Tuban). Klien native untuk server Sony Meet (api.php + LiveKit)."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Mesin video/audio (server LiveKit di VPS live.dosenmarsono.estate)
+  livekit_client: ^2.13.2
+  # Dipakai untuk izin rekam layar Android (sudah ikut terpasang bersama livekit_client)
+  flutter_webrtc: any
+  # Layanan latar depan Android, wajib untuk berbagi layar (Android 10+)
+  flutter_background: ^1.3.1
+  permission_handler: any
+  http: any
+  shared_preferences: any
+  wakelock_plus: any
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_launcher_icons: any
+  flutter_lints: any
+
+flutter:
+  uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon.png"
+  remove_alpha_ios: true
+  adaptive_icon_background: "#0B5CFF"
+  adaptive_icon_foreground: "assets/icon_fg.png"
