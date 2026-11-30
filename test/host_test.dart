@@ -1,8 +1,11 @@
 // Uji fitur Host: tombol Host di halaman Gabung, halaman Host, dan fungsi bantu.
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sonymeet/api.dart';
+import 'package:sonymeet/host_page.dart';
 import 'package:sonymeet/main.dart';
 
 void main() {
@@ -29,7 +32,20 @@ void main() {
     expect(errorText('code_taken'), contains('sudah dipakai'));
   });
 
-  testWidgets('Tombol Host ada di bawah Gabung dan membuka halaman Host', (tester) async {
+  test('formatSchedule menampilkan hari, tanggal, bulan, tahun, jam', () {
+    final ms = DateTime(2026, 12, 1, 9, 5).millisecondsSinceEpoch;
+    expect(formatSchedule(ms), 'Sel, 1 Des 2026 · 09.05');
+  });
+
+  test('jadwal dihapus otomatis 24 jam setelah waktunya', () {
+    final t = DateTime(2026, 12, 1, 9, 0).millisecondsSinceEpoch;
+    const jam = 3600 * 1000;
+    expect(scheduleExpired(t, t + 23 * jam), isFalse);
+    expect(scheduleExpired(t, t + 24 * jam), isTrue);
+    expect(scheduleExpired(0, t + 99 * jam), isFalse); // 0 = bukan jadwal
+  });
+
+  testWidgets('Tombol Host ada di bawah Gabung dan meminta password dulu', (tester) async {
     SharedPreferences.setMockInitialValues({'server_manual': true});
     await tester.pumpWidget(const SonyMeetApp());
     await tester.pumpAndSettle();
@@ -40,15 +56,48 @@ void main() {
     await tester.ensureVisible(find.text('Host'));
     await tester.tap(find.text('Host'));
     await tester.pumpAndSettle();
-    expect(find.text('Host · Sony Meet'), findsOneWidget);
+    // Gerbang password muncul; halaman Host belum terbuka.
+    expect(find.text('Masuk sebagai Host'), findsOneWidget);
     expect(find.text('Password host'), findsOneWidget);
-    expect(find.text('Buat & Mulai'), findsOneWidget);
+    expect(find.text('Host · Sony Meet'), findsNothing);
 
     // tanpa password: muncul pesan, tidak memanggil server
-    await tester.ensureVisible(find.text('Buat & Mulai'));
-    await tester.tap(find.text('Buat & Mulai'));
+    await tester.tap(find.text('Masuk'));
     await tester.pump();
     expect(find.text('Isi password host.'), findsOneWidget);
-    expect(find.byType(TextField), findsWidgets);
+
+    // Batal menutup gerbang tanpa membuka halaman Host.
+    await tester.tap(find.text('Batal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Masuk sebagai Host'), findsNothing);
+    expect(find.text('Host · Sony Meet'), findsNothing);
+  });
+
+  testWidgets('Halaman Host: pilihan Langsung/Jadwalkan dan daftar jadwal', (tester) async {
+    final soon = DateTime.now().add(const Duration(hours: 5)).millisecondsSinceEpoch;
+    final old = DateTime.now().subtract(const Duration(hours: 30)).millisecondsSinceEpoch;
+    SharedPreferences.setMockInitialValues({
+      'server_manual': true,
+      'host_rooms': jsonEncode([
+        {'code': 'kelas-a', 'title': 'Kelas A', 'token': 't', 'passcode': '', 'mode': 'class', 'created': soon, 'sched': soon},
+        {'code': 'kelas-lama', 'title': 'Kelas Lama', 'token': 't', 'passcode': '', 'mode': 'class', 'created': old, 'sched': old},
+      ]),
+    });
+    await tester.pumpWidget(const MaterialApp(home: HostPage(server: 'https://example.test/', password: 'x')));
+    await tester.pumpAndSettle();
+    expect(find.text('Langsung'), findsOneWidget);
+    expect(find.text('Jadwalkan'), findsOneWidget);
+    expect(find.text('Buat & Mulai'), findsOneWidget);
+    // jadwal aktif tampil dengan tombol Mulai & Hapus; jadwal > 24 jam lalu hilang otomatis
+    expect(find.text('Kelas A'), findsOneWidget);
+    expect(find.text('Kelas Lama'), findsNothing);
+    expect(find.text('Mulai'), findsOneWidget);
+    expect(find.byTooltip('Hapus'), findsOneWidget);
+
+    await tester.tap(find.text('Jadwalkan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Simpan Jadwal'), findsOneWidget);
+    expect(find.byIcon(Icons.calendar_today), findsOneWidget);
+    expect(find.byIcon(Icons.access_time), findsOneWidget);
   });
 }
