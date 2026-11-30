@@ -16,6 +16,15 @@ Tidak ada server baru, dan versi web tetap berjalan seperti biasa.
 | 5 | Host tidak bisa membisukan / mematikan kamera | Bisukan & "Kamera Off" kini dieksekusi **server LiveKit** (seketika, tidak bergantung HP peserta) |
 | 6 | Mikrofon menyala sendiri | Bug web diperbaiki (pemulihan audio dulu membuat mic baru dalam keadaan ON). Di aplikasi, mic hanya menyala bila ditekan |
 
+## Perbaikan keluhan 1 Desember 2026
+
+| # | Keluhan | Penyelesaian |
+|---|---|---|
+| 1 | Wajah di kamera kebesaran | Kamera direkam 4:3 (sudut pandang penuh sensor), bukan 16:9 yang memotong kiri-kanan saat HP tegak |
+| 2 | Suara noise / pecah | High-pass filter + peredam bising + voice isolation; DTX dimatikan (awal kata tidak terpotong); RED aktif; audio prioritas bandwidth tertinggi |
+| 3 | Lag saat banyak yang masuk; host bisukan/matikan kamera | Polling dengan jeda acak (tidak serentak), tampilan digambar ulang maks. 4x/detik; bisukan & kamera off tetap dieksekusi server LiveKit + konfirmasi ke host |
+| 4 | Buat ruang gagal | Percobaan ulang otomatis 3x saat sinyal putus/server sibuk; cek password ganda saat "Mulai" dihapus; password salah langsung diberi tahu |
+
 ## Cara build APK gratis (GitHub Actions)
 
 Mahasiswa **tidak pernah** berurusan dengan GitHub. Mereka cukup membuka
