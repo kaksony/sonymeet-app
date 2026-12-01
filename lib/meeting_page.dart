@@ -106,6 +106,16 @@ class _MeetingPageState extends State<MeetingPage> {
     final m = Map<String, dynamic>.from(v);
     return (m['id'] ?? '').toString().isEmpty ? null : m;
   }
+  /// Pemilik presentasi berkas (pid pengunggah). Kosong bila server lama atau tidak ada presentasi.
+  String get _slideOwner => '${_slide?['owner'] ?? ''}';
+
+  /// Boleh membagikan/mengendalikan berkas: host, atau peserta bila host mengizinkan berbagi dan tidak ada presentasi orang lain.
+  bool get _canSlide {
+    if (_amHost) return true;
+    if ((_roomInfo['allow_share'] ?? 1).toString() == '0') return false;
+    return _slide == null || _slideOwner == _pid;
+  }
+
   List<Map<String, dynamic>> _peers = [];
   int _since = 0;
   int _pv = -1;
@@ -1147,13 +1157,13 @@ class _MeetingPageState extends State<MeetingPage> {
       if (strip.isNotEmpty && stageIsScreen)
         SizedBox(height: 86, child: ListView(scrollDirection: Axis.horizontal, children: strip)),
       Expanded(
-        child: (_slide != null || (_amHost && _slideHost))
+        child: (_slide != null || (_canSlide && _slideHost))
             ? SlideView(
                 key: _slideKey,
                 base: _api.base,
                 auth: _auth,
                 slide: _slide ?? const <String, dynamic>{},
-                host: _amHost,
+                host: _canSlide,
                 onHostEvent: _onSlideHost,
               )
             : stage != null
@@ -1261,7 +1271,7 @@ class _MeetingPageState extends State<MeetingPage> {
         btn(_share ? Icons.stop_screen_share : Icons.screen_share, _share ? 'Stop Layar' : 'Bagikan',
             () => _setShare(!_share),
             color: _share ? Colors.greenAccent : Colors.white),
-        if (_amHost)
+        if (_canSlide)
           btn(Icons.slideshow, 'File', () => setState(() => _slideHost = !_slideHost),
               color: (_slideHost || _slide != null) ? Colors.greenAccent : Colors.white),
         btn(Icons.back_hand, _hand ? 'Turunkan' : 'Tangan', _toggleHand,
