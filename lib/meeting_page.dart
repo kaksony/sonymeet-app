@@ -16,6 +16,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api.dart';
+import 'presence.dart';
 
 const _blue = Color(0xFF0B5CFF);
 
@@ -119,6 +120,9 @@ class _MeetingPageState extends State<MeetingPage> {
   String? _banner;
   bool _ended = false;
   bool _leaving = false;
+  int _hostGoneCount = 0; // poll berturut-turut tanpa host (host menutup tab tanpa menekan Akhiri)
+  String? _scrOwner; // pemilik layar presentasi terakhir (dipertahankan saat track berganti sesaat)
+  DateTime? _scrGoneAt;
 
   final ValueNotifier<List<ChatMsg>> _chat = ValueNotifier<List<ChatMsg>>([]);
   int _unread = 0;
@@ -216,6 +220,17 @@ class _MeetingPageState extends State<MeetingPage> {
         if (last != null) _since = math.max(_since, last);
       }
       final st = (r['status'] ?? '').toString();
+      if (st == 'ended') {
+        // Host menekan "Akhiri untuk semua": server menandai semua peserta 'ended'.
+        _finish('Rapat selesai', 'Host telah mengakhiri rapat.', callLeave: false);
+        return;
+      }
+      // Host menutup tab/menghilang tanpa "Akhiri": keluar otomatis bila host tidak ada ~1 menit.
+      _hostGoneCount = nextHostGoneCount(r['hostLive'], status: _status, amHost: _amHost, count: _hostGoneCount);
+      if (_hostGoneCount >= hostGonePolls && _status == 'in' && !_amHost) {
+        _finish('Rapat selesai', 'Host sudah tidak berada di ruang ini, sehingga rapat ditutup.', callLeave: true);
+        return;
+      }
       if (st == 'in' && _status != 'in') {
         setState(() => _status = 'in');
         await _connectLk();
@@ -228,6 +243,7 @@ class _MeetingPageState extends State<MeetingPage> {
         _finish('Sesi berakhir', 'Sesi Anda telah berakhir.', callLeave: false);
         return;
       }
+      _ensureScreenSubscribed();
       if (_banner != null && _banner!.startsWith('Server kelas')) _banner = null;
       if (mounted) setState(() {});
     } on ApiError catch (e) {
@@ -334,6 +350,21 @@ class _MeetingPageState extends State<MeetingPage> {
       _retryConnect();
     } finally {
       _connecting = false;
+    }
+  }
+
+  /// Layar presentasi yang diterbitkan ulang (host F5/resize) harus ikut berlangganan lagi.
+  void _ensureScreenSubscribed() {
+    final room = _room;
+    if (room == null) return;
+    for (final p in room.remoteParticipants.values) {
+      for (final pub in p.videoTrackPublications) {
+        if (pub.source == TrackSource.screenShareVideo && !pub.subscribed) {
+          try {
+            unawaited(pub.subscribe());
+          } catch (_) {}
+        }
+      }
     }
   }
 
@@ -916,20 +947,43 @@ class _MeetingPageState extends State<MeetingPage> {
     String stageLabel = '';
     bool stageIsScreen = false;
     String? stageOwner;
+    // Publikasi layar dipertahankan selama masih ada, walau track-nya sesaat null/muted
+    // (host menekan F5 / memperbesar jendela → browser menerbitkan ulang layar). Tanpa ini panggung
+    // jatuh ke kamera dan presentasi tidak kembali.
+    bool stageWaiting = false;
     for (final p in remotes) {
       for (final pub in p.videoTrackPublications) {
-        if (pub.source == TrackSource.screenShareVideo && pub.track != null && !pub.muted) {
-          stage = pub.track as VideoTrack;
-          stageLabel = '${_label(p)} sedang presentasi';
-          stageIsScreen = true;
-          stageOwner = p.identity;
-          break;
+        if (pub.source != TrackSource.screenShareVideo) continue;
+        final t = pub.track;
+        if (t is VideoTrack) {
+          stage = t;
+        } else {
+          stageWaiting = true; // track baru belum tiba: tampilkan "menyambung ulang", bukan kamera
         }
+        stageLabel = '${_label(p)} sedang presentasi';
+        stageIsScreen = true;
+        stageOwner = p.identity;
+        _scrOwner = p.identity;
+        break;
       }
-      if (stage != null) break;
+      if (stageIsScreen) break;
+    }
+    if (stageIsScreen) {
+      _scrGoneAt = null;
+    } else if (_scrOwner != null) {
+      // publikasi layar hilang sesaat (diterbitkan ulang): tahan 10 detik sebelum kembali ke kamera
+      _scrGoneAt ??= DateTime.now();
+      if (DateTime.now().difference(_scrGoneAt!).inSeconds < 10) {
+        stageIsScreen = true;
+        stageOwner = _scrOwner;
+        stageLabel = 'Presentasi';
+      } else {
+        _scrOwner = null;
+        _scrGoneAt = null;
+      }
     }
     // 2) tanpa presentasi: kamera host (dosen)
-    if (stage == null) {
+    if (stage == null && !stageIsScreen) {
       final ordered = [
         ...remotes.where((p) => hosts.contains(p.identity)),
         ...remotes.where((p) => !hosts.contains(p.identity)),
@@ -997,7 +1051,11 @@ class _MeetingPageState extends State<MeetingPage> {
                       : VideoTrackRenderer(stage, fit: VideoViewFit.contain),
                 ),
                 Positioned(left: 8, bottom: 8, child: _nameChip(stageLabel)),
+                if (stageWaiting)
+                  Positioned(top: 8, left: 0, right: 0, child: Center(child: _nameChip('Menyambung ulang layar presentasi…'))),
               ])
+            : stageIsScreen
+            ? const Center(child: Text('Menyambung ulang layar presentasi…', style: TextStyle(color: Colors.white70)))
             : Center(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Icon(_share ? Icons.screen_share : Icons.videocam_off, color: Colors.white38, size: 56),
