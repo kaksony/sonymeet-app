@@ -17,6 +17,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api.dart';
 import 'presence.dart';
+import 'slide_view.dart';
 
 const _blue = Color(0xFF0B5CFF);
 
@@ -95,6 +96,15 @@ class _MeetingPageState extends State<MeetingPage> {
   String _roomCode = '';
   String _status = 'joining'; // joining | waiting | in
   Map<String, dynamic> _roomInfo = {};
+  final GlobalKey<SlideViewState> _slideKey = GlobalKey<SlideViewState>();
+
+  // Presentasi FILE (PDF/Word/Excel/PowerPoint) dari web: bila ada, ditampilkan di panggung utama.
+  Map<String, dynamic>? get _slide {
+    final v = _roomInfo['slide'];
+    if (v is! Map) return null;
+    final m = Map<String, dynamic>.from(v);
+    return (m['id'] ?? '').toString().isEmpty ? null : m;
+  }
   List<Map<String, dynamic>> _peers = [];
   int _since = 0;
   int _pv = -1;
@@ -444,6 +454,12 @@ class _MeetingPageState extends State<MeetingPage> {
   void _bindEvents(EventsListener<RoomEvent> l) {
     l
       ..on<DataReceivedEvent>((e) {
+        if (e.topic == 'sm-slide') {
+          try {
+            _slideKey.currentState?.pushData(utf8.decode(e.data));
+          } catch (_) {}
+          return;
+        }
         if (e.topic != null && e.topic != 'sm') return;
         try {
           final d = jsonDecode(utf8.decode(e.data));
@@ -1113,7 +1129,9 @@ class _MeetingPageState extends State<MeetingPage> {
       if (strip.isNotEmpty && stageIsScreen)
         SizedBox(height: 86, child: ListView(scrollDirection: Axis.horizontal, children: strip)),
       Expanded(
-        child: stage != null
+        child: _slide != null
+            ? SlideView(key: _slideKey, base: _api.base, auth: _auth, slide: _slide!)
+            : stage != null
             ? Stack(children: [
                 Positioned.fill(
                   child: stageIsScreen
