@@ -357,6 +357,7 @@ class _MeetingPageState extends State<MeetingPage> {
   }
 
   Timer? _scrWatch;
+  String _scrDiag = ''; // keterangan teknis layar presentasi (tampil saat menyambung ulang)
   int _scrBad = 0;
   DateTime? _lastScrHeal;
 
@@ -385,9 +386,20 @@ class _MeetingPageState extends State<MeetingPage> {
     final serverSaysShare = _peers.any((p) => p['id'].toString() != _pid && _peerFlag(p, 'share'));
     if (good || (broken == null && !serverSaysShare)) {
       _scrBad = 0;
+      if (_scrDiag.isNotEmpty) {
+        _scrDiag = '';
+        setState(() {});
+      }
       return;
     }
     _scrBad++;
+    final diag = broken == null
+        ? 'layar belum diterbitkan ke server video (${_scrBad * 2} dtk)'
+        : 'layar terdaftar, gambar belum masuk · berlangganan=${broken.subscribed} · senyap=${broken.muted} (${_scrBad * 2} dtk)';
+    if (diag != _scrDiag) {
+      _scrDiag = diag;
+      setState(() {});
+    }
     if (broken != null && (_scrBad == 2 || _scrBad == 4)) {
       final pub = broken;
       unawaited(() async {
@@ -1116,7 +1128,9 @@ class _MeetingPageState extends State<MeetingPage> {
                   Positioned(top: 8, left: 0, right: 0, child: Center(child: _nameChip('Menyambung ulang layar presentasi…'))),
               ])
             : stageIsScreen
-            ? const Center(child: Text('Menyambung ulang layar presentasi…', style: TextStyle(color: Colors.white70)))
+            ? Center(
+                child: Text('Menyambung ulang layar presentasi…${_scrDiag.isEmpty ? '' : '\n$_scrDiag'}',
+                    textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)))
             : Center(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Icon(_share ? Icons.screen_share : Icons.videocam_off, color: Colors.white38, size: 56),
