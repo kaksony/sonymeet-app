@@ -142,6 +142,7 @@ class _MeetingPageState extends State<MeetingPage> {
     _ended = true;
     _leaving = true;
     _pollTimer?.cancel();
+    _scrWatch?.cancel();
     _uiTimer?.cancel();
     _disposeRoom();
     _stopBackground();
@@ -244,7 +245,7 @@ class _MeetingPageState extends State<MeetingPage> {
         return;
       }
       _ensureScreenSubscribed();
-      _checkScreenMissing();
+      _scrWatch ??= Timer.periodic(const Duration(seconds: 2), (_) => _watchScreen());
       if (_banner != null && _banner!.startsWith('Server kelas')) _banner = null;
       if (mounted) setState(() {});
     } on ApiError catch (e) {
@@ -355,25 +356,50 @@ class _MeetingPageState extends State<MeetingPage> {
     }
   }
 
-  int _scrMissing = 0;
+  Timer? _scrWatch;
+  int _scrBad = 0;
   DateTime? _lastScrHeal;
 
-  /// Server bilang ada peserta berbagi layar, tetapi layarnya tak kunjung sampai ke HP ini
-  /// (±18 detik): sambungkan ulang ke server video sebagai pemulihan otomatis.
-  void _checkScreenMissing() {
+  /// Pengawas layar presentasi (tiap 2 dtk). Kasus: host menekan F5 di PowerPoint → layar yang dikirim
+  /// berubah ukuran/diterbitkan ulang → di HP publikasi layar ada tetapi track-nya hilang ("Menyambung ulang…"
+  /// tanpa akhir). Pemulihan bertahap: ±4 dtk berlangganan ulang publikasi itu, ±10 dtk sambungkan ulang
+  /// ke server video (maks. sekali per 30 dtk).
+  void _watchScreen() {
     final room = _room;
-    if (room == null || _status != 'in' || _connecting || _share) return;
-    final someoneShares = _peers.any((p) => p['id'].toString() != _pid && _peerFlag(p, 'share'));
-    final hasScreen = room.remoteParticipants.values.any((p) => p.videoTrackPublications
-        .any((t) => t.source == TrackSource.screenShareVideo && t.track != null));
-    if (!someoneShares || hasScreen) {
-      _scrMissing = 0;
+    if (!mounted || _ended || room == null || _status != 'in' || _connecting || _share) {
+      _scrBad = 0;
       return;
     }
-    _scrMissing++;
+    RemoteTrackPublication? broken;
+    var good = false;
+    for (final p in room.remoteParticipants.values) {
+      for (final pub in p.videoTrackPublications) {
+        if (pub.source != TrackSource.screenShareVideo) continue;
+        if (pub.track != null) {
+          good = true;
+        } else {
+          broken ??= pub;
+        }
+      }
+    }
+    final serverSaysShare = _peers.any((p) => p['id'].toString() != _pid && _peerFlag(p, 'share'));
+    if (good || (broken == null && !serverSaysShare)) {
+      _scrBad = 0;
+      return;
+    }
+    _scrBad++;
+    if (broken != null && (_scrBad == 2 || _scrBad == 4)) {
+      final pub = broken;
+      unawaited(() async {
+        try {
+          await pub.unsubscribe();
+          await pub.subscribe();
+        } catch (_) {}
+      }());
+    }
     final now = DateTime.now();
-    if (_scrMissing >= 3 && (_lastScrHeal == null || now.difference(_lastScrHeal!).inSeconds > 40)) {
-      _scrMissing = 0;
+    if (_scrBad >= 5 && (_lastScrHeal == null || now.difference(_lastScrHeal!).inSeconds > 30)) {
+      _scrBad = 0;
       _lastScrHeal = now;
       unawaited(_connectLk());
     }
@@ -669,6 +695,7 @@ class _MeetingPageState extends State<MeetingPage> {
     _leaving = true;
     _ended = true;
     _pollTimer?.cancel();
+    _scrWatch?.cancel();
     if (callLeave && _pid.isNotEmpty) {
       try {
         await _api.call('leave', _auth);
