@@ -19,6 +19,8 @@ dependencies:
   http: any
   shared_preferences: any
   wakelock_plus: any
+  # Menampilkan presentasi file (PDF/Word/Excel/PowerPoint) dari halaman slideview.html di server
+  webview_flutter: ^4.10.0
 
 dev_dependencies:
   flutter_test:
