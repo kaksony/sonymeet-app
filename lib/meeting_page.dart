@@ -97,6 +97,7 @@ class _MeetingPageState extends State<MeetingPage> {
   String _status = 'joining'; // joining | waiting | in
   Map<String, dynamic> _roomInfo = {};
   final GlobalKey<SlideViewState> _slideKey = GlobalKey<SlideViewState>();
+  bool _slideHost = false; // host membuka panel "Bagi File" (sebelum/sesudah ada berkas)
 
   // Presentasi FILE (PDF/Word/Excel/PowerPoint) dari web: bila ada, ditampilkan di panggung utama.
   Map<String, dynamic>? get _slide {
@@ -551,6 +552,23 @@ class _MeetingPageState extends State<MeetingPage> {
   }
 
   // ---------------------------------------------------------------- kontrol
+  /// Kabar dari panel host "Bagi File": halaman berpindah → kirim seketika ke peserta; berhenti → tutup panel.
+  void _onSlideHost(Map<String, dynamic> ev) {
+    if (ev['t'] == 'pg' && ev['d'] is Map) {
+      final lp = _room?.localParticipant;
+      if (lp == null) return;
+      unawaited(lp
+          .publishData(utf8.encode(jsonEncode(ev['d'])), reliable: true, topic: 'sm-slide')
+          .catchError((Object _) {}));
+    } else if (ev['t'] == 'off') {
+      if (!mounted) return;
+      setState(() {
+        _slideHost = false;
+        _roomInfo = Map<String, dynamic>.from(_roomInfo)..remove('slide');
+      });
+    }
+  }
+
   Future<void> _setMic(bool on) async {
     final lp = _room?.localParticipant;
     if (lp == null) return;
@@ -1129,8 +1147,15 @@ class _MeetingPageState extends State<MeetingPage> {
       if (strip.isNotEmpty && stageIsScreen)
         SizedBox(height: 86, child: ListView(scrollDirection: Axis.horizontal, children: strip)),
       Expanded(
-        child: _slide != null
-            ? SlideView(key: _slideKey, base: _api.base, auth: _auth, slide: _slide!)
+        child: (_slide != null || (_amHost && _slideHost))
+            ? SlideView(
+                key: _slideKey,
+                base: _api.base,
+                auth: _auth,
+                slide: _slide ?? const <String, dynamic>{},
+                host: _amHost,
+                onHostEvent: _onSlideHost,
+              )
             : stage != null
             ? Stack(children: [
                 Positioned.fill(
@@ -1236,6 +1261,9 @@ class _MeetingPageState extends State<MeetingPage> {
         btn(_share ? Icons.stop_screen_share : Icons.screen_share, _share ? 'Stop Layar' : 'Bagikan',
             () => _setShare(!_share),
             color: _share ? Colors.greenAccent : Colors.white),
+        if (_amHost)
+          btn(Icons.slideshow, 'File', () => setState(() => _slideHost = !_slideHost),
+              color: (_slideHost || _slide != null) ? Colors.greenAccent : Colors.white),
         btn(Icons.back_hand, _hand ? 'Turunkan' : 'Tangan', _toggleHand,
             color: _hand ? Colors.amber : Colors.white),
         btn(Icons.chat_bubble, 'Chat', _openChat, badge: _unread),
