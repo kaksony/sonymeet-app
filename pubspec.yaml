@@ -23,7 +23,7 @@ dependencies:
   webview_flutter: ^4.10.0
   webview_flutter_android: any
   # Pemilih berkas untuk tombol host "Bagi File" (PDF/Word/Excel/PowerPoint)
-  file_picker: ^8.3.7
+  file_picker: ^10.3.10
 
 dev_dependencies:
   flutter_test:
