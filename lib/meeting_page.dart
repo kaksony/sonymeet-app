@@ -244,6 +244,7 @@ class _MeetingPageState extends State<MeetingPage> {
         return;
       }
       _ensureScreenSubscribed();
+      _checkScreenMissing();
       if (_banner != null && _banner!.startsWith('Server kelas')) _banner = null;
       if (mounted) setState(() {});
     } on ApiError catch (e) {
@@ -354,6 +355,30 @@ class _MeetingPageState extends State<MeetingPage> {
     }
   }
 
+  int _scrMissing = 0;
+  DateTime? _lastScrHeal;
+
+  /// Server bilang ada peserta berbagi layar, tetapi layarnya tak kunjung sampai ke HP ini
+  /// (±18 detik): sambungkan ulang ke server video sebagai pemulihan otomatis.
+  void _checkScreenMissing() {
+    final room = _room;
+    if (room == null || _status != 'in' || _connecting || _share) return;
+    final someoneShares = _peers.any((p) => p['id'].toString() != _pid && _peerFlag(p, 'share'));
+    final hasScreen = room.remoteParticipants.values.any((p) => p.videoTrackPublications
+        .any((t) => t.source == TrackSource.screenShareVideo && t.track != null));
+    if (!someoneShares || hasScreen) {
+      _scrMissing = 0;
+      return;
+    }
+    _scrMissing++;
+    final now = DateTime.now();
+    if (_scrMissing >= 3 && (_lastScrHeal == null || now.difference(_lastScrHeal!).inSeconds > 40)) {
+      _scrMissing = 0;
+      _lastScrHeal = now;
+      unawaited(_connectLk());
+    }
+  }
+
   /// Layar presentasi yang diterbitkan ulang (host F5/resize) harus ikut berlangganan lagi.
   void _ensureScreenSubscribed() {
     final room = _room;
@@ -433,6 +458,12 @@ class _MeetingPageState extends State<MeetingPage> {
       })
       ..on<ParticipantConnectedEvent>((_) => _onRoomChanged())
       ..on<ParticipantDisconnectedEvent>((_) => _onRoomChanged())
+      ..on<TrackPublishedEvent>((e) {
+        // Host menerbitkan ulang layar (mis. setelah F5): langsung berlangganan & gambar ulang.
+        if (e.publication.source == TrackSource.screenShareVideo) _ensureScreenSubscribed();
+        _onRoomChanged();
+      })
+      ..on<TrackUnpublishedEvent>((_) => _onRoomChanged())
       ..on<TrackSubscribedEvent>((_) => _onRoomChanged())
       ..on<TrackUnsubscribedEvent>((_) => _onRoomChanged())
       ..on<TrackUnmutedEvent>((_) => _onRoomChanged())
@@ -1048,7 +1079,9 @@ class _MeetingPageState extends State<MeetingPage> {
                 Positioned.fill(
                   child: stageIsScreen
                       // geser/cubit untuk memperbesar slide
-                      ? InteractiveViewer(maxScale: 5, child: VideoTrackRenderer(stage, fit: VideoViewFit.contain))
+                      ? InteractiveViewer(
+                          maxScale: 5,
+                          child: VideoTrackRenderer(stage, key: ValueKey('scr-${stage.sid}'), fit: VideoViewFit.contain))
                       : VideoTrackRenderer(stage, fit: VideoViewFit.contain),
                 ),
                 Positioned(left: 8, bottom: 8, child: _nameChip(stageLabel)),
