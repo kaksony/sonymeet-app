@@ -21,6 +21,9 @@ dependencies:
   wakelock_plus: any
   # Menampilkan presentasi file (PDF/Word/Excel/PowerPoint) dari halaman slideview.html di server
   webview_flutter: ^4.10.0
+  webview_flutter_android: any
+  # Pemilih berkas untuk tombol host "Bagi File" (PDF/Word/Excel/PowerPoint)
+  file_picker: ^8.3.7
 
 dev_dependencies:
   flutter_test:
