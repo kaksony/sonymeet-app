@@ -265,7 +265,8 @@ class _MeetingPageState extends State<MeetingPage> {
     try {
       await _api.call('state', {
         ..._auth,
-        'state': {'audio': _mic, 'video': _cam, 'share': _share},
+        // Web menganggap 'video' = ada gambar yang dikirim (kamera ATAU layar); tanpa ini layar HP tak ditampilkan.
+        'state': {'audio': _mic, 'video': _cam || _share, 'share': _share},
         'hand': _hand,
       });
     } on ApiError catch (e) {
@@ -534,7 +535,7 @@ class _MeetingPageState extends State<MeetingPage> {
     try {
       await _api.call('state', {
         ..._auth,
-        'state': {'audio': _mic, 'video': _cam, 'share': true},
+        'state': {'audio': _mic, 'video': true, 'share': true},
         'hand': _hand,
       });
     } on ApiError catch (e) {
