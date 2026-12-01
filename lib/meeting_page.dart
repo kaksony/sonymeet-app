@@ -471,6 +471,19 @@ class _MeetingPageState extends State<MeetingPage> {
           } catch (_) {}
           return;
         }
+        if (e.topic == 'sm-mute') {
+          // Bisukan semua (paket data instan dari host, dikirim web & aplikasi). Hanya dipercaya bila pengirimnya host.
+          try {
+            final d = jsonDecode(utf8.decode(e.data));
+            final from = e.participant?.identity ?? '';
+            final hostSender = _peers.any((p) => (p['host'] ?? 0).toString() == '1' && p['id'].toString() == from);
+            if (d is Map && d['cmd'] == 'mute' && !_amHost && hostSender && _mic) {
+              _setMic(false);
+              _toast('Host membisukan mikrofon Anda.');
+            }
+          } catch (_) {}
+          return;
+        }
         if (e.topic != null && e.topic != 'sm') return;
         try {
           final d = jsonDecode(utf8.decode(e.data));
@@ -562,6 +575,23 @@ class _MeetingPageState extends State<MeetingPage> {
   }
 
   // ---------------------------------------------------------------- kontrol
+  /// Bisukan semua: selain jalur server, kirim paket data 'sm-mute' (instan, diulang 3x) seperti di web.
+  void _muteAllPkt() {
+    void send() {
+      try {
+        final lp = _room?.localParticipant;
+        if (lp == null) return;
+        unawaited(lp
+            .publishData(utf8.encode(jsonEncode({'cmd': 'mute', 'all': 1})), reliable: true, topic: 'sm-mute')
+            .catchError((Object _) {}));
+      } catch (_) {}
+    }
+
+    send();
+    Timer(const Duration(milliseconds: 1500), send);
+    Timer(const Duration(milliseconds: 4000), send);
+  }
+
   /// Kabar dari panel host "Bagi File": halaman berpindah → kirim seketika ke peserta; berhenti → tutup panel.
   void _onSlideHost(Map<String, dynamic> ev) {
     if (ev['t'] == 'pg' && ev['d'] is Map) {
@@ -890,7 +920,10 @@ class _MeetingPageState extends State<MeetingPage> {
             ListTile(
               leading: const Icon(Icons.mic_off),
               title: const Text('Bisukan semua peserta'),
-              onTap: () => run(() => _hostCtl('mute')),
+              onTap: () => run(() {
+                _muteAllPkt();
+                return _hostCtl('mute');
+              }),
             ),
             ListTile(
               leading: const Icon(Icons.videocam_off),
