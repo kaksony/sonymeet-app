@@ -185,6 +185,8 @@ String errorText(String code) {
           'kosongkan kode ruang lalu tekan Buat & Mulai lagi.';
     case 'bad_code':
       return 'Kode ruang harus 4–30 karakter: huruf kecil, angka, atau tanda hubung.';
+    case 'max_live_rooms':
+      return 'Batas kelas yang berjalan bersamaan sudah tercapai. Tunggu salah satu kelas selesai, atau hubungi admin.';
     case 'forbidden':
       return 'Tindakan ini hanya untuk host.';
     case 'auth':
