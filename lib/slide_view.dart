@@ -5,11 +5,22 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+
+import 'slide_host_html.dart';
 
 class SlideView extends StatefulWidget {
-  const SlideView({super.key, required this.base, required this.auth, required this.slide});
+  const SlideView({
+    super.key,
+    required this.base,
+    required this.auth,
+    required this.slide,
+    this.host = false,
+    this.onHostEvent,
+  });
 
   /// Alamat server berakhiran '/', mis. https://dosenmarsono.estate/sonymeet/
   final String base;
@@ -19,6 +30,12 @@ class SlideView extends StatefulWidget {
 
   /// Status slide dari server: {id, name, page, pages}.
   final Map<String, dynamic> slide;
+
+  /// Mode host: bisa memilih berkas, mengunggah, memindah halaman dan menghentikan presentasi.
+  final bool host;
+
+  /// Kabar dari halaman host: {t:'pg', d:{id,page[,sc]}} atau {t:'off'}.
+  final void Function(Map<String, dynamic> event)? onHostEvent;
 
   @override
   State<SlideView> createState() => SlideViewState();
@@ -41,8 +58,37 @@ class SlideViewState extends State<SlideView> {
       ..setNavigationDelegate(NavigationDelegate(onPageFinished: (_) {
         _ready = true;
         _push(widget.slide);
-      }))
-      ..loadRequest(Uri.parse('${widget.base}slideview.html#$frag'));
+      }));
+    if (widget.host) {
+      _c.addJavaScriptChannel('SmHost', onMessageReceived: (m) {
+        try {
+          final d = jsonDecode(m.message);
+          if (d is Map) widget.onHostEvent?.call(Map<String, dynamic>.from(d));
+        } catch (_) {}
+      });
+      final pc = _c.platform;
+      if (pc is AndroidWebViewController) {
+        unawaited(pc.setOnShowFileSelector(_pickFile));
+      }
+      unawaited(_c.loadHtmlString(kSlideHostHtml.replaceAll('__QS__', '$frag&host=1'), baseUrl: '${widget.base}slideview.html'));
+    } else {
+      unawaited(_c.loadRequest(Uri.parse('${widget.base}slideview.html#$frag')));
+    }
+  }
+
+  /// Pemilih berkas untuk <input type=file> di halaman host.
+  Future<List<String>> _pickFile(FileSelectorParams params) async {
+    try {
+      final r = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf', 'docx', 'xlsx', 'pptx'],
+      );
+      final path = r?.files.single.path;
+      if (path == null) return const [];
+      return [Uri.file(path).toString()];
+    } catch (_) {
+      return const [];
+    }
   }
 
   @override
