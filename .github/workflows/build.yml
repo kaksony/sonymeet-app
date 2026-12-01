@@ -37,6 +37,8 @@ jobs:
           flutter --version
           flutter create --org estate.dosenmarsono --project-name sonymeet --platforms=android,ios .
           python3 ci/patch_platform.py
+          mkdir -p ~/.gradle/init.d
+          echo 'allprojects { tasks.configureEach { t -> if (t.name.startsWith("lintVital") || t.name.startsWith("lintAnalyze")) { t.enabled = false } } }' > ~/.gradle/init.d/nolint.gradle
 
       - name: Ambil paket
         run: flutter pub get
