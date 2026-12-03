@@ -135,6 +135,17 @@ def patch_gradle() -> None:
     if idx < 0:
         fail("blok buildTypes tidak ditemukan")
     s = s[:idx] + signing + s[idx:]
+    # ota_update (menu Update Firmware) mewajibkan core library desugaring.
+    if "isCoreLibraryDesugaringEnabled" not in s and "coreLibraryDesugaringEnabled" not in s:
+        if is_kts:
+            s, n = re.subn(r"compileOptions\s*\{", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", s, count=1)
+            dep = '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")\n}\n'
+        else:
+            s, n = re.subn(r"compileOptions\s*\{", "compileOptions {\n        coreLibraryDesugaringEnabled true", s, count=1)
+            dep = "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'\n}\n"
+        if n != 1:
+            fail("blok compileOptions tidak ditemukan (desugaring)")
+        s += dep
     f.write_text(s, encoding="utf-8")
     print(f"gradle ({f.name}): OK")
 
