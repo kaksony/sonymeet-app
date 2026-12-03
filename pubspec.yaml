@@ -24,6 +24,9 @@ dependencies:
   webview_flutter_android: any
   # Pemilih berkas untuk tombol host "Bagi File" (PDF/Word/Excel/PowerPoint)
   file_picker: ^10.3.10
+  # Menu Pengaturan > Update Firmware: baca versi terpasang, unduh & pasang APK langsung dari aplikasi
+  package_info_plus: any
+  ota_update: any
 
 dev_dependencies:
   flutter_test:
