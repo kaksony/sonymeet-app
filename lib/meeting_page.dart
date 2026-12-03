@@ -31,12 +31,15 @@ bool get _isIOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 // Opus 48 kbps, DTX dimatikan (awal kata tidak terpotong), RED aktif (paket hilang di data seluler ditambal),
 // dan audio diberi prioritas bandwidth tertinggi — bila sinyal turun, video yang dikorbankan, bukan suara.
 // Layar 1080p 15fps (slide tajam), simulcast + dynacast + adaptive stream (hemat beban saat 30–50 peserta).
-const _roomOptions = RoomOptions(
+// iOS: opsi audio disederhanakan (tanpa RED/voice isolation) agar suara iPhone terkirim ke peserta lain.
+final _roomOptions = RoomOptions(
   adaptiveStream: true,
   dynacast: true,
   defaultCameraCaptureOptions: CameraCaptureOptions(params: VideoParametersPresets.h540_43),
   defaultVideoPublishOptions: VideoPublishOptions(simulcast: true),
-  defaultAudioCaptureOptions: AudioCaptureOptions(
+  defaultAudioCaptureOptions: _isIOS
+? const AudioCaptureOptions(noiseSuppression: true, echoCancellation: true, autoGainControl: true)
+: const AudioCaptureOptions(
     noiseSuppression: true,
     echoCancellation: true,
     autoGainControl: true,
@@ -46,7 +49,7 @@ const _roomOptions = RoomOptions(
   ),
   defaultAudioPublishOptions: AudioPublishOptions(
     dtx: false,
-    red: true,
+    red: !_isIOS,
     encoding: AudioEncoding(
       maxBitrate: 48000,
       bitratePriority: lkp.Priority.high,
