@@ -4,6 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'host_page.dart';
 import 'meeting_page.dart';
+import 'update.dart';
+import 'update_ui.dart';
 
 const kBlue = Color(0xFF0B5CFF);
 
@@ -32,7 +34,7 @@ class JoinPage extends StatefulWidget {
   State<JoinPage> createState() => _JoinPageState();
 }
 
-class _JoinPageState extends State<JoinPage> {
+class _JoinPageState extends State<JoinPage> with WidgetsBindingObserver {
   final _code = TextEditingController();
   final _name = TextEditingController();
   final _pass = TextEditingController();
@@ -45,7 +47,15 @@ class _JoinPageState extends State<JoinPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    UpdateController.instance.check(); // cek update firmware begitu aplikasi dibuka
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Kembali ke aplikasi (mis. setelah mengunduh): segarkan status update bila data sudah lama.
+    if (state == AppLifecycleState.resumed) UpdateController.instance.onResume();
   }
 
   Future<void> _load() async {
@@ -67,6 +77,7 @@ class _JoinPageState extends State<JoinPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _code.dispose();
     _name.dispose();
     _pass.dispose();
@@ -150,83 +161,94 @@ class _JoinPageState extends State<JoinPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  GestureDetector(
-                    onLongPress: _editServer, // tekan lama logo untuk mengganti server
-                    child: Container(
-                      height: 84,
-                      width: 84,
-                      alignment: Alignment.center,
-                      margin: const EdgeInsets.only(bottom: 16),
-                      decoration: BoxDecoration(color: kBlue, borderRadius: BorderRadius.circular(22)),
-                      child: const Icon(Icons.videocam_rounded, color: Colors.white, size: 48),
+      body: Stack(children: [
+        SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    GestureDetector(
+                      onLongPress: _editServer, // tekan lama logo untuk mengganti server
+                      child: Container(
+                        height: 84,
+                        width: 84,
+                        alignment: Alignment.center,
+                        margin: const EdgeInsets.only(bottom: 16),
+                        decoration: BoxDecoration(color: kBlue, borderRadius: BorderRadius.circular(22)),
+                        child: const Icon(Icons.videocam_rounded, color: Colors.white, size: 48),
+                      ),
                     ),
-                  ),
-                  const Text('Sony Meet',
-                      textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
-                  const Text('Ruang Kelas Live · Kak Sony',
-                      textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
-                  const SizedBox(height: 28),
-                  TextField(
-                    controller: _code,
-                    decoration: const InputDecoration(
-                        labelText: 'Kode rapat atau tautan undangan', border: OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _name,
-                    textCapitalization: TextCapitalization.words,
-                    decoration: const InputDecoration(labelText: 'Nama Anda (Nama - NIM)', border: OutlineInputBorder()),
-                  ),
-                  if (_needPass) ...[
+                    const Text('Sony Meet',
+                        textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+                    const Text('Ruang Kelas Live · Kak Sony',
+                        textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
+                    const SizedBox(height: 28),
+                    TextField(
+                      controller: _code,
+                      decoration: const InputDecoration(
+                          labelText: 'Kode rapat atau tautan undangan', border: OutlineInputBorder()),
+                    ),
                     const SizedBox(height: 12),
                     TextField(
-                      controller: _pass,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Kode sandi rapat', border: OutlineInputBorder()),
+                      controller: _name,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(labelText: 'Nama Anda (Nama - NIM)', border: OutlineInputBorder()),
                     ),
+                    if (_needPass) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _pass,
+                        obscureText: true,
+                        decoration: const InputDecoration(labelText: 'Kode sandi rapat', border: OutlineInputBorder()),
+                      ),
+                    ],
+                    if (_err != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_err!, style: const TextStyle(color: Colors.red)),
+                    ],
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      onPressed: _busy ? null : _join,
+                      style: FilledButton.styleFrom(backgroundColor: kBlue, minimumSize: const Size.fromHeight(52)),
+                      icon: _busy
+                          ? const SizedBox(
+                              width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.login),
+                      label: const Text('Gabung', style: TextStyle(fontSize: 17)),
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _openHost,
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: kBlue,
+                          side: const BorderSide(color: kBlue),
+                          minimumSize: const Size.fromHeight(48)),
+                      icon: const Icon(Icons.admin_panel_settings_outlined),
+                      label: const Text('Host', style: TextStyle(fontSize: 16)),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text('Mikrofon & kamera mati saat masuk. Nyalakan sendiri bila diminta dosen.',
+                        textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black45)),
                   ],
-                  if (_err != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_err!, style: const TextStyle(color: Colors.red)),
-                  ],
-                  const SizedBox(height: 20),
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _join,
-                    style: FilledButton.styleFrom(backgroundColor: kBlue, minimumSize: const Size.fromHeight(52)),
-                    icon: _busy
-                        ? const SizedBox(
-                            width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                        : const Icon(Icons.login),
-                    label: const Text('Gabung', style: TextStyle(fontSize: 17)),
-                  ),
-                  const SizedBox(height: 16),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _openHost,
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: kBlue,
-                        side: const BorderSide(color: kBlue),
-                        minimumSize: const Size.fromHeight(48)),
-                    icon: const Icon(Icons.admin_panel_settings_outlined),
-                    label: const Text('Host', style: TextStyle(fontSize: 16)),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('Mikrofon & kamera mati saat masuk. Nyalakan sendiri bila diminta dosen.',
-                      textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black45)),
-                ],
+                ),
               ),
             ),
           ),
         ),
-      ),
+        // Tombol Pengaturan (pojok kanan atas) — bertitik merah bila ada update firmware.
+        const SafeArea(
+          child: Align(
+            alignment: Alignment.topRight,
+            child: Padding(padding: EdgeInsets.all(6), child: SettingsButton()),
+          ),
+        ),
+        // Pop-up pemberitahuan di tepi atas (ala Dynamic Island) — paling atas dari semua tampilan.
+        UpdateIsland(onOpen: () => showSettingsSheet(context)),
+      ]),
     );
   }
 }
