@@ -1,0 +1,25 @@
+workflows:
+  ios-unsigned:
+    name: Sony Meet iOS (tanpa tanda tangan)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      flutter: stable
+      xcode: latest
+    scripts:
+      - name: Siapkan platform
+        script: |
+          flutter create --org estate.dosenmarsono --project-name sonymeet --platforms=android,ios .
+          python3 ci/patch_platform.py
+          flutter pub get
+          dart run flutter_launcher_icons || true
+          flutter build ios --config-only --release --no-codesign
+          python3 ci/patch_platform.py
+      - name: Build iOS
+        script: |
+          flutter build ios --release --no-codesign --build-name=1.0.$BUILD_NUMBER
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qr SonyMeet-unsigned.ipa Payload
+    artifacts:
+      - SonyMeet-unsigned.ipa
