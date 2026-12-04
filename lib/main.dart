@@ -233,6 +233,21 @@ class _JoinPageState extends State<JoinPage> with WidgetsBindingObserver {
                     const SizedBox(height: 16),
                     const Text('Mikrofon & kamera mati saat masuk. Nyalakan sendiri bila diminta dosen.',
                         textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black45)),
+                    // Versi terpasang + nomor patch Shorebird (memudahkan cek apakah HP sudah diperbarui).
+                    ListenableBuilder(
+                      listenable: UpdateController.instance,
+                      builder: (context, _) {
+                        final v = UpdateController.instance.installedLabel;
+                        if (v.isEmpty) return const SizedBox.shrink();
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text('Versi $v',
+                              key: const Key('version-label'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 11, color: Colors.black38)),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),

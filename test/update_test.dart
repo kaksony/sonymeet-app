@@ -308,6 +308,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('update-badge')), findsNothing);
       expect(find.text('Segera update firmware HP Anda'), findsNothing);
+      expect(find.text('Versi 1.0.5'), findsOneWidget); // label versi di halaman Gabung
     });
 
     testWidgets('patch siap: pop-up "Pembaruan kecil" + tombol Terapkan menutup aplikasi', (tester) async {
