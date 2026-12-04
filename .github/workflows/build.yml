@@ -87,6 +87,25 @@ jobs:
         with:
           cache: true
 
+      # Gagal cepat (±1 menit) bila token salah, sebelum build panjang dimulai.
+      - name: Uji token Shorebird
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: |
+          export SHOREBIRD_TOKEN="$(printf '%s' "$SHOREBIRD_TOKEN" | tr -d '[:space:]')"
+          APP_ID=$(sed -n 's/^app_id:[[:space:]]*//p' shorebird.yaml | tr -d '[:space:]')
+          if ! OUT=$(shorebird apps list 2>&1); then
+            echo "$OUT"
+            echo "::error::Token Shorebird ditolak. Buat key baru di console.shorebird.dev (organisasi yang berisi aplikasi 'sonymeet', Settings → Service accounts, peran Developer) lalu perbarui secret SHOREBIRD_TOKEN."
+            exit 1
+          fi
+          if ! printf '%s' "$OUT" | grep -q "$APP_ID"; then
+            echo "$OUT"
+            echo "::error::Token valid, tetapi tidak punya akses ke aplikasi sonymeet ($APP_ID). Key harus dibuat di organisasi yang sama dengan aplikasi sonymeet di console.shorebird.dev."
+            exit 1
+          fi
+          echo "Token Shorebird OK — aplikasi $APP_ID dapat diakses."
+
       - name: Siapkan folder platform (android & ios)
         run: |
           flutter --version
@@ -128,6 +147,7 @@ jobs:
         run: |
           # Bila ada perubahan native/aset, Shorebird menghentikan patch di sini (aman).
           # Solusinya: Actions → Run workflow → mode: release.
+          export SHOREBIRD_TOKEN="$(printf '%s' "$SHOREBIRD_TOKEN" | tr -d '[:space:]')"
           shorebird patch android \
             --release-version="${{ steps.mode.outputs.release_version }}" \
             --track=stable
@@ -139,6 +159,7 @@ jobs:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
         run: |
           # --build-name = nama tag rilis (v1.0.N): dibaca aplikasi untuk menu Update Firmware.
+          export SHOREBIRD_TOKEN="$(printf '%s' "$SHOREBIRD_TOKEN" | tr -d '[:space:]')"
           shorebird release android \
             --artifact apk \
             --target-platform android-arm,android-arm64 \
