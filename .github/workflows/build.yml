@@ -1,11 +1,20 @@
 name: Build Sony Meet
 
-# Berjalan otomatis setiap ada perubahan di branch main, atau manual lewat tab Actions → Run workflow.
+# Dua jenis build (lihat README bagian "Shorebird"):
+#   patch   = pembaruan kecil (ukuran KB) untuk perubahan kode Dart saja. Bawaan setiap push ke main.
+#   release = APK baru (puluhan MB). Wajib bila plugin/izin/folder android/aset/versi Flutter berubah.
+#             Jalankan manual: tab Actions → Run workflow → mode: release.
+# Bila rilis GitHub terakhir belum dibuat lewat Shorebird, mode patch otomatis berubah menjadi release.
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
+      mode:
+        description: "patch = pembaruan kecil (KB, kode Dart saja) · release = APK baru"
+        type: choice
+        options: [patch, release]
+        default: patch
       ios:
         description: "Ikut build iOS (tanpa tanda tangan; perlu akun Apple Developer agar bisa dipasang)"
         type: boolean
@@ -14,13 +23,54 @@ on:
 permissions:
   contents: write
 
+# Versi Flutter dikunci: rilis & patch Shorebird harus memakai versi Flutter yang sama.
+env:
+  FLUTTER_VERSION: "3.50.1"
+
 jobs:
   android:
-    name: APK Android
+    name: Android (patch / APK)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Tentukan jenis build (patch KB atau APK baru)
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'patch' }}
+        run: |
+          MODE="$WANT"
+          if [ "$MODE" = "patch" ]; then
+            INFO=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,body \
+              -q '.tagName + " " + (.body | contains("[shorebird]") | tostring)' 2>/dev/null || true)
+            TAG="${INFO%% *}"
+            SB="${INFO##* }"
+            if [ "$SB" != "true" ]; then
+              echo "::warning::Rilis terakhir belum dibuat lewat Shorebird → dibuat APK baru (rilis Shorebird pertama)."
+              MODE=release
+            else
+              N="${TAG#v1.0.}"
+              echo "release_version=1.0.$N+$N" >> "$GITHUB_OUTPUT"
+              echo "Patch untuk rilis $TAG (versi Shorebird 1.0.$N+$N)"
+            fi
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "Jenis build: $MODE"
+
+      - name: Periksa konfigurasi Shorebird
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: |
+          if [ ! -f shorebird.yaml ]; then
+            echo "::error::shorebird.yaml belum ada. Jalankan 'shorebird init' di laptop lalu commit (README bagian Shorebird)."
+            exit 1
+          fi
+          if [ -z "$SHOREBIRD_TOKEN" ]; then
+            echo "::error::Secret SHOREBIRD_TOKEN belum diisi. Lihat README bagian Shorebird."
+            exit 1
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -30,6 +80,11 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
           cache: true
 
       - name: Siapkan folder platform (android & ios)
@@ -65,32 +120,60 @@ jobs:
           printf '%s' "$KS" | tr -d ' \r\n' | base64 -d > signing/sonymeet.jks
           keytool -list -keystore signing/sonymeet.jks -storepass sonymeet2026 >/dev/null && echo "Kunci OK"
 
-      - name: Build APK
+      # ---------- Pembaruan kecil (patch Shorebird, ukuran KB) ----------
+      - name: Terbitkan patch Shorebird
+        if: steps.mode.outputs.mode == 'patch'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: |
+          # Bila ada perubahan native/aset, Shorebird menghentikan patch di sini (aman).
+          # Solusinya: Actions → Run workflow → mode: release.
+          shorebird patch android \
+            --release-version="${{ steps.mode.outputs.release_version }}" \
+            --track=stable
+
+      # ---------- APK baru (rilis Shorebird) ----------
+      - name: Build APK rilis (Shorebird)
+        if: steps.mode.outputs.mode == 'release'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
         run: |
           # --build-name = nama tag rilis (v1.0.N): dibaca aplikasi untuk menu Update Firmware.
-          flutter build apk --release --build-name=1.0.${{ github.run_number }}
+          shorebird release android \
+            --artifact apk \
+            --target-platform android-arm,android-arm64 \
+            --flutter-version=${{ env.FLUTTER_VERSION }} \
+            --build-name=1.0.${{ github.run_number }} \
+            --build-number=${{ github.run_number }}
           mkdir -p out
-          cp build/app/outputs/flutter-apk/app-release.apk out/SonyMeet.apk
-          flutter build apk --release --split-per-abi --build-name=1.0.${{ github.run_number }}
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk out/SonyMeet-arm64.apk
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk out/SonyMeet-armv7.apk
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          ls -lh build/app/outputs/flutter-apk/
+          # Satu APK (arm + arm64) dengan tiga nama: halaman unduh & aplikasi versi lama
+          # mencari nama-nama ini. Shorebird tidak mendukung --split-per-abi.
+          cp "$APK" out/SonyMeet.apk
+          cp "$APK" out/SonyMeet-arm64.apk
+          cp "$APK" out/SonyMeet-armv7.apk
           ls -lh out
 
       - name: Simpan APK (Artifacts)
+        if: steps.mode.outputs.mode == 'release'
         uses: actions/upload-artifact@v4
         with:
           name: SonyMeet-APK
           path: out/*.apk
 
       - name: Terbitkan rilis (Releases)
+        if: steps.mode.outputs.mode == 'release'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Sony Meet v1.0.${{ github.run_number }}
+          # Penanda [shorebird] dibaca langkah "Tentukan jenis build" — jangan dihapus.
           body: |
-            SonyMeet.apk = untuk semua HP Android (paling aman).
-            SonyMeet-arm64.apk = lebih kecil, untuk HP Android 2018 ke atas.
-            SonyMeet-armv7.apk = untuk HP Android lama.
+            SonyMeet.apk = untuk semua HP Android.
+            SonyMeet-arm64.apk / SonyMeet-armv7.apk = berkas yang sama (nama lama dipertahankan agar tautan tetap jalan).
+            Pembaruan kecil berikutnya untuk versi ini dikirim otomatis lewat aplikasi (ukuran KB).
+            [shorebird]
           files: out/*.apk
 
   ios:
@@ -103,6 +186,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - name: Siapkan platform
         run: |

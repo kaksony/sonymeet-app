@@ -27,6 +27,8 @@ dependencies:
   # Menu Pengaturan > Update Firmware: baca versi terpasang, unduh & pasang APK langsung dari aplikasi
   package_info_plus: any
   ota_update: any
+  # Pembaruan kecil (patch kode Dart, ukuran KB) tanpa unduh ulang APK — lihat README "Shorebird"
+  shorebird_code_push: ^2.0.7
 
 dev_dependencies:
   flutter_test:
@@ -36,6 +38,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - shorebird.yaml
 
 flutter_launcher_icons:
   android: true

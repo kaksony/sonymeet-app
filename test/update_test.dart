@@ -8,6 +8,29 @@ import 'package:sonymeet/update.dart';
 ReleaseInfo _rel(int build, DateTime pub) =>
     ReleaseInfo(build: build, name: '1.0.$build', publishedAt: pub.toUtc());
 
+/// Pengganti Shorebird untuk pengujian.
+class _FakePatches implements PatchSource {
+  _FakePatches({this.available = true, this.status = PatchStatus.upToDate, this.current, this.fail = false});
+  @override
+  bool available;
+  PatchStatus status;
+  int? current;
+  bool fail;
+  int downloads = 0;
+
+  @override
+  Future<PatchStatus> check() async => status;
+  @override
+  Future<void> download() async {
+    downloads++;
+    if (fail) throw StateError('unduh gagal');
+    status = PatchStatus.restartRequired;
+  }
+
+  @override
+  Future<int?> currentPatch() async => current;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final pub = DateTime.utc(2026, 12, 3, 10);
@@ -158,6 +181,83 @@ void main() {
     });
   });
 
+  group('patch Shorebird', () {
+    UpdateController ctl(_FakePatches p, {int release = 5, Future<void> Function()? restart}) => UpdateController(
+        fetch: () async => _rel(release, pub),
+        version: () async => '1.0.5',
+        clock: () => now,
+        patches: p,
+        restart: restart);
+
+    test('patch baru -> diunduh otomatis, siap diterapkan, diumumkan', () async {
+      final p = _FakePatches(status: PatchStatus.outdated, current: 2);
+      final c = ctl(p);
+      await c.check();
+      expect(p.downloads, 1);
+      expect(c.patchReady, isTrue);
+      expect(c.installedLabel, '1.0.5 (patch 2)');
+      expect(c.shouldAnnouncePatch(), isTrue);
+      c.snooze();
+      expect(c.shouldAnnouncePatch(), isFalse);
+    });
+
+    test('patch sudah diunduh sebelumnya (restartRequired) -> siap tanpa unduh lagi', () async {
+      final p = _FakePatches(status: PatchStatus.restartRequired);
+      final c = ctl(p);
+      await c.check();
+      expect(p.downloads, 0);
+      expect(c.patchReady, isTrue);
+      await c.check(force: true); // tidak mengunduh ulang
+      expect(p.downloads, 0);
+    });
+
+    test('APK baru tersedia -> pop-up APK diutamakan, bukan pop-up patch', () async {
+      final c = ctl(_FakePatches(status: PatchStatus.outdated), release: 20);
+      await c.check();
+      expect(c.patchReady, isTrue);
+      expect(c.shouldAnnounce(), isTrue);
+      expect(c.shouldAnnouncePatch(), isFalse);
+    });
+
+    test('build non-Shorebird, tanpa patch, atau unduhan gagal -> tidak ada pengumuman, tidak melempar', () async {
+      final a = ctl(_FakePatches(available: false, status: PatchStatus.outdated));
+      await a.check();
+      expect(a.patchReady, isFalse);
+      expect(a.installedLabel, '1.0.5');
+
+      final b = ctl(_FakePatches());
+      await b.check();
+      expect(b.patchReady, isFalse);
+
+      final p = _FakePatches(status: PatchStatus.outdated, fail: true);
+      final c = ctl(p);
+      await c.check();
+      expect(c.patchStage, PatchStage.failed);
+      expect(c.checking, isFalse);
+      p.fail = false;
+      await c.check(force: true); // dicoba lagi
+      expect(c.patchReady, isTrue);
+    });
+
+    test('patch tetap dicek walau rilis GitHub gagal diambil', () async {
+      final c = UpdateController(
+          fetch: () async => null,
+          version: () async => '1.0.5',
+          clock: () => now,
+          patches: _FakePatches(status: PatchStatus.outdated));
+      await c.check();
+      expect(c.failed, isTrue);
+      expect(c.patchReady, isTrue);
+    });
+
+    test('applyPatch memanggil penutup aplikasi', () async {
+      var closed = 0;
+      final c = ctl(_FakePatches(), restart: () async => closed++);
+      await c.applyPatch();
+      expect(closed, 1);
+    });
+  });
+
   group('tampilan', () {
     UpdateController ada() => UpdateController(
         fetch: () async => _rel(20, pub), version: () async => '1.0.5', clock: () => now, installer: (_) => const Stream.empty());
@@ -208,6 +308,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('update-badge')), findsNothing);
       expect(find.text('Segera update firmware HP Anda'), findsNothing);
+    });
+
+    testWidgets('patch siap: pop-up "Pembaruan kecil" + tombol Terapkan menutup aplikasi', (tester) async {
+      SharedPreferences.setMockInitialValues({'server_manual': true});
+      var closed = 0;
+      UpdateController.instance = UpdateController(
+          fetch: () async => _rel(5, pub),
+          version: () async => '1.0.5',
+          clock: () => now,
+          patches: _FakePatches(status: PatchStatus.outdated),
+          restart: () async => closed++);
+      await tester.pumpWidget(const SonyMeetApp());
+      await tester.pumpAndSettle();
+      expect(find.text('Pembaruan kecil sudah siap'), findsOneWidget);
+      expect(find.byKey(const Key('update-badge')), findsWidgets);
+      await tester.tap(find.text('Terapkan'));
+      await tester.pumpAndSettle();
+      expect(closed, 1);
+      await tester.pump(const Duration(seconds: 16)); // lepaskan timer tampil
     });
   });
 }

@@ -45,6 +45,40 @@ HP mahasiswa tidak bisa memperbarui aplikasi tanpa uninstall dulu.
 
 Jika langkah build gagal (tanda silang merah), buka langkah yang merah, salin log terakhirnya, dan kirim ke Claude.
 
+## Pembaruan kecil tanpa unduh ulang APK (Shorebird)
+
+Perubahan **kode Dart** (menu, tampilan, logika) dikirim sebagai *patch* berukuran KB lewat
+[Shorebird](https://shorebird.dev). Aplikasi mengunduhnya diam-diam saat dibuka, lalu muncul pop-up
+**"Pembaruan kecil sudah siap"** → *Terapkan* → aplikasi tertutup → buka lagi, pembaruan aktif.
+
+**Penting:** patch hanya bisa masuk ke APK yang dibuat dengan `shorebird release`. APK yang sekarang
+terpasang di HP mahasiswa (dibuat dengan `flutter build apk`) **tidak bisa** menerima patch, jadi
+mahasiswa perlu memasang **satu kali lagi** APK lengkap (rilis Shorebird pertama). Pop-up
+"Segera update firmware" di aplikasi lama akan mengarahkan mereka. Setelah itu cukup patch.
+
+Langkah untuk Bapak (sekali saja):
+1. Pasang Shorebird CLI (PowerShell):
+   `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser; iwr -UseBasicParsing 'https://raw.githubusercontent.com/shorebirdtech/install/main/install.ps1' | iex`
+2. `shorebird login` (masuk dengan akun Google/GitHub).
+3. Di folder proyek: `shorebird init` → membuat `shorebird.yaml` dan menambahkannya ke `assets` di `pubspec.yaml`.
+   Tambahkan baris `auto_update: false` ke `shorebird.yaml` (aplikasi yang mengatur unduhan & pop-up-nya sendiri).
+   Commit `shorebird.yaml` dan `pubspec.yaml` (`app_id` di dalamnya bukan rahasia).
+4. console.shorebird.dev → Settings organisasi → **Service accounts** → buat akun (peran Developer) → **Create key**.
+   GitHub → Settings → Secrets and variables → Actions → secret baru `SHOREBIRD_TOKEN` = kunci tadi.
+   (Token lama dari `shorebird login:ci` sudah tidak berlaku sejak 1 Oktober 2026.)
+5. Push ke main. Run pertama otomatis membuat **APK baru** (rilis Shorebird pertama, tag `v1.0.N`).
+
+Sesudahnya:
+| Jenis perubahan | Cara |
+|---|---|
+| Kode Dart saja (`lib/`) | Push ke main → otomatis jadi **patch** (KB) |
+| Tambah/ubah plugin, izin, `ci/patch_platform.py`, folder android, aset/ikon, versi Flutter | Actions → Run workflow → **mode: release** (APK baru) |
+
+Bila sebuah push ternyata mengubah bagian native, langkah patch berhenti dengan galat (aman, tidak ada
+yang terkirim) — jalankan ulang dengan mode *release*.
+Paket gratis Shorebird: 5.000 pemasangan patch per bulan (1 patch × 1 HP = 1 pemasangan).
+APK rilis Shorebird berisi arm + arm64 dalam satu berkas (lebih besar dari APK arm64 lama, tapi hanya sekali).
+
 ## iPhone / iPad
 Apple tidak mengizinkan aplikasi dipasang di luar App Store/TestFlight tanpa **Apple Developer Program**
 (berbayar per tahun). Workflow tetap menyediakan build iOS tanpa tanda tangan (Actions → Run workflow → centang *ios*),

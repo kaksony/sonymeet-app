@@ -48,7 +48,7 @@ class SettingsButton extends StatelessWidget {
       listenable: u,
       builder: (context, _) => IconButton(
         tooltip: 'Pengaturan',
-        icon: UpdateBadge(show: u.available, child: const Icon(Icons.settings_outlined, size: 26)),
+        icon: UpdateBadge(show: u.available || u.patchReady, child: const Icon(Icons.settings_outlined, size: 26)),
         onPressed: () => showSettingsSheet(context),
       ),
     );
@@ -71,13 +71,17 @@ Future<void> showSettingsSheet(BuildContext context) {
           final has = u.available;
           final String sub;
           if (has && l != null) {
-            sub = 'Versi baru ${l.name} tersedia (terpasang: ${u.installedName}).';
+            sub = 'Versi baru ${l.name} tersedia (terpasang: ${u.installedLabel}).';
+          } else if (u.patchStage == PatchStage.downloading) {
+            sub = 'Mengunduh pembaruan kecil…';
+          } else if (u.patchReady) {
+            sub = 'Pembaruan kecil sudah diunduh. Buka ulang aplikasi untuk menerapkannya.';
           } else if (u.checking) {
             sub = 'Memeriksa pembaruan…';
           } else if (u.failed) {
             sub = 'Belum bisa memeriksa. Periksa koneksi internet lalu coba lagi.';
           } else {
-            sub = 'Aplikasi sudah versi terbaru${u.installedName.isEmpty ? '' : ' (${u.installedName})'}.';
+            sub = 'Aplikasi sudah versi terbaru${u.installedLabel.isEmpty ? '' : ' (${u.installedLabel})'}.';
           }
           return Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -86,7 +90,8 @@ Future<void> showSettingsSheet(BuildContext context) {
               const SizedBox(height: 12),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: UpdateBadge(show: has, child: const Icon(Icons.system_update_alt, color: _blue, size: 30)),
+                leading: UpdateBadge(
+                    show: has || u.patchReady, child: const Icon(Icons.system_update_alt, color: _blue, size: 30)),
                 title: const Text('Update Firmware', style: TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(sub),
                 trailing: u.checking
@@ -130,6 +135,20 @@ Future<void> showSettingsSheet(BuildContext context) {
                     onPressed: () => u.install(full: true),
                     child: const Text('HP lama / gagal terpasang? Unduh versi lengkap'),
                   ),
+              ],
+              if (!has && u.patchReady) ...[
+                const SizedBox(height: 4),
+                FilledButton.icon(
+                  onPressed: u.applyPatch,
+                  style: FilledButton.styleFrom(backgroundColor: _blue, minimumSize: const Size.fromHeight(48)),
+                  icon: const Icon(Icons.restart_alt),
+                  label: const Text('Terapkan sekarang'),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Aplikasi akan tertutup. Buka lagi Sony Meet — pembaruan langsung aktif, tanpa unduh ulang aplikasi.',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
               ],
             ]),
           );
@@ -180,7 +199,7 @@ class _UpdateIslandState extends State<UpdateIsland> with SingleTickerProviderSt
   }
 
   void _maybeShow() {
-    if (_announced || !_u.shouldAnnounce()) return;
+    if (_announced || !(_u.shouldAnnounce() || _u.shouldAnnouncePatch())) return;
     if (!mounted) return;
     _announced = true;
     _ctl.forward();
@@ -205,6 +224,7 @@ class _UpdateIslandState extends State<UpdateIsland> with SingleTickerProviderSt
         builder: (context, _) {
           if (_ctl.isDismissed) return const SizedBox.shrink(); // tidak ada apa pun di layar saat tersembunyi
           final name = _u.latest?.name ?? '';
+          final full = _u.available; // APK baru diutamakan; selain itu = patch kecil siap
           return IgnorePointer(
             ignoring: _ctl.status == AnimationStatus.reverse,
             child: FadeTransition(
@@ -237,9 +257,13 @@ class _UpdateIslandState extends State<UpdateIsland> with SingleTickerProviderSt
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text('Segera update firmware HP Anda',
-                                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
-                                    Text('Versi $name tersedia · ketuk untuk memperbarui',
+                                    Text(full ? 'Segera update firmware HP Anda' : 'Pembaruan kecil sudah siap',
+                                        style: const TextStyle(
+                                            color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+                                    Text(
+                                        full
+                                            ? 'Versi $name tersedia · ketuk untuk memperbarui'
+                                            : 'Ketuk Terapkan, lalu buka lagi Sony Meet',
                                         style: const TextStyle(color: Colors.white70, fontSize: 12)),
                                   ],
                                 ),
@@ -254,12 +278,16 @@ class _UpdateIslandState extends State<UpdateIsland> with SingleTickerProviderSt
                               FilledButton(
                                 onPressed: () {
                                   _close();
-                                  _u.install();
-                                  widget.onOpen();
+                                  if (full) {
+                                    _u.install();
+                                    widget.onOpen();
+                                  } else {
+                                    _u.applyPatch();
+                                  }
                                 },
                                 style: FilledButton.styleFrom(
                                     backgroundColor: Colors.red, visualDensity: VisualDensity.compact),
-                                child: const Text('Update'),
+                                child: Text(full ? 'Update' : 'Terapkan'),
                               ),
                             ]),
                           ),

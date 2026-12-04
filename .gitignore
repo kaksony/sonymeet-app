@@ -12,7 +12,7 @@
 .idea/
 .vscode/
 *.iml
-pubspec.lock
+# pubspec.lock SENGAJA disimpan di repo: rilis & patch Shorebird harus memakai versi paket yang sama.
 out/
 Payload/
 *.ipa
